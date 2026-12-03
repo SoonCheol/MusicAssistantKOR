@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,41 +71,82 @@ internal fun MobileTagSettingsSection() {
     val repository = koinInject<MobileTagRepository>()
     val connection by settings.mobileTagConnection.collectAsState()
     val availability by repository.availability.collectAsState()
-    var url by remember(connection) { mutableStateOf(connection?.url.orEmpty()) }
+    val connectionError by repository.connectionError.collectAsState()
+    var editing by rememberSaveable { mutableStateOf(connection == null) }
+    var address by remember(connection) { mutableStateOf(connection?.url.orEmpty().substringAfter("://")) }
+    var https by remember(connection) { mutableStateOf(connection?.url?.startsWith("https://") ?: false) }
     var token by remember(connection) { mutableStateOf(connection?.token.orEmpty()) }
-    val valid = MobileTagRepository.validConnection(url.trim(), token.trim())
+    val url = (if (https) "https://" else "http://") + address.trim().trimEnd('/')
+    val valid = MobileTagRepository.validConnection(url, token.trim())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Music MetaFill", style = MaterialTheme.typography.titleMedium)
-        Text("선택 사항 · 원본 음악 파일 태그 편집", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(
-            value = url, onValueChange = { url = it }, label = { Text("MetaFill 서버 주소") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        OutlinedTextField(
-            value = token, onValueChange = { token = it }, label = { Text("모바일 편집 토큰") },
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Text(
-            when {
-                connection == null -> "설정되지 않음"
-                availability != null -> "연결됨"
-                else -> "연결 확인 중 또는 연결되지 않음"
-            },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (url.trim().startsWith("http://")) {
-            Text("HTTP는 신뢰하는 내부망에서만 사용하세요.", style = MaterialTheme.typography.bodySmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = valid,
-                onClick = { settings.setMobileTagConnection(url.trim().trimEnd('/'), token.trim()) },
-            ) { Text("연결 설정 저장") }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Music MetaFill", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        connection == null -> "설정되지 않음"
+                        availability != null -> "연결됨"
+                        connectionError != null -> "연결 실패"
+                        else -> "연결 확인 중"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                connection?.let { Text(it.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
             TextButton(onClick = {
-                settings.setMobileTagConnection("", "")
-                url = ""
-                token = ""
-            }) { Text("연결 해제") }
+                editing = !editing
+                if (!editing) {
+                    address = connection?.url.orEmpty().substringAfter("://")
+                    https = connection?.url?.startsWith("https://") ?: false
+                    token = connection?.token.orEmpty()
+                }
+            }) { Text(if (editing) "닫기" else "수정") }
+        }
+        connectionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (editing) {
+            OutlinedTextField(
+                value = address,
+                onValueChange = { value ->
+                    val trimmed = value.trimStart()
+                    when {
+                        trimmed.startsWith("https://", ignoreCase = true) -> { https = true; address = trimmed.substring(8) }
+                        trimmed.startsWith("http://", ignoreCase = true) -> { https = false; address = trimmed.substring(7) }
+                        else -> address = value
+                    }
+                },
+                label = { Text("서버 주소") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = https, onCheckedChange = { https = it })
+                Text("HTTPS 사용")
+            }
+            OutlinedTextField(
+                value = token, onValueChange = { token = it }, label = { Text("모바일 편집 토큰") },
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = valid, onClick = {
+                    settings.setMobileTagConnection(url, token.trim())
+                    editing = false
+                }) { Text("저장") }
+                TextButton(onClick = {
+                    address = connection?.url.orEmpty().substringAfter("://")
+                    https = connection?.url?.startsWith("https://") ?: false
+                    token = connection?.token.orEmpty()
+                    editing = false
+                }) { Text("취소") }
+                if (connection != null) TextButton(onClick = {
+                    settings.setMobileTagConnection("", "")
+                    address = ""
+                    token = ""
+                    editing = true
+                }) { Text("연결 해제") }
+            }
         }
     }
 }

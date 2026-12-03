@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,8 +50,9 @@ fun TopLevelNavRoot(modifier: Modifier = Modifier) {
     // Cold-launch splash overlay during silent auto-login. Once dismissed (auth resolved
     // or connection error), it never reappears within this composable's lifetime —
     // user-initiated reconnects and background→foreground transitions don't bring it back.
-    var splashDismissed by remember { mutableStateOf(false) }
-    val splashVisible = !splashDismissed &&
+    var splashDismissed by rememberSaveable { mutableStateOf(false) }
+    var userOpenedSettings by rememberSaveable { mutableStateOf(false) }
+    val splashVisible = !userOpenedSettings && !splashDismissed &&
             authManager.willAutoLoginOnLaunch &&
             when (val s = sessionState) {
                 SessionState.Disconnected.Initial -> true
@@ -137,7 +139,7 @@ fun TopLevelNavRoot(modifier: Modifier = Modifier) {
 
                 when {
                     // Auto-navigate to Home ONLY when authenticated via auto-login with saved token
-                    connState is DataConnectionState.Authenticated && connectedState.wasAutoLogin -> {
+                    connState is DataConnectionState.Authenticated && connectedState.wasAutoLogin && !userOpenedSettings -> {
                         if (backStack.last() !is Nav.Main) {
                             backStack.clear()
                             backStack.add(Nav.Main)
@@ -171,7 +173,10 @@ fun TopLevelNavRoot(modifier: Modifier = Modifier) {
         NavDisplay(
             modifier = Modifier.fillMaxSize(),
             backStack = backStack,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = {
+                if (backStack.lastOrNull() is Nav.Settings && backStack.size > 1) userOpenedSettings = false
+                if (backStack.size > 1) backStack.removeLastOrNull()
+            },
             sceneStrategies = listOf(bottomSheetStrategy, dialogStrategy),
             entryDecorators = listOf(
                 rememberSaveableStateHolderNavEntryDecorator(
@@ -188,7 +193,10 @@ fun TopLevelNavRoot(modifier: Modifier = Modifier) {
             entryProvider = entryProvider {
                 entry<Nav.Main> {
                     MainNavigationRoot(
-                        goToSettings = { backStack.add(Nav.Settings) },
+                        goToSettings = {
+                            userOpenedSettings = true
+                            backStack.add(Nav.Settings)
+                        },
                     )
                 }
 
@@ -196,6 +204,7 @@ fun TopLevelNavRoot(modifier: Modifier = Modifier) {
                     SettingsScreen(
                         goHome = {
                             ->
+                            userOpenedSettings = false
                             backStack.clear()
                             backStack.add(Nav.Main)
                         },

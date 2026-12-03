@@ -104,12 +104,19 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
     }
     private val _availability = MutableStateFlow<MobileTagAvailability?>(null)
     val availability = _availability.asStateFlow()
+    private val _connectionError = MutableStateFlow<String?>(null)
+    val connectionError = _connectionError.asStateFlow()
 
     init {
         scope.launch {
             settings.mobileTagConnection.collectLatest { connection ->
                 _availability.value = null
-                if (connection == null || !validConnection(connection.url, connection.token)) return@collectLatest
+                _connectionError.value = null
+                if (connection == null) return@collectLatest
+                if (!validConnection(connection.url, connection.token)) {
+                    _connectionError.value = "서버 주소 또는 토큰 형식이 올바르지 않습니다."
+                    return@collectLatest
+                }
                 while (true) {
                     try {
                         val info = json.decodeFromString(
@@ -124,10 +131,26 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
                                 .filter { it in SUPPORTED_EXTENSIONS }.toSet(),
                             info.rename,
                         ) else null
+                        _connectionError.value = if (_availability.value == null) "서버의 모바일 태그 편집 API 버전 또는 필드가 호환되지 않습니다." else null
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
                         _availability.value = null
+                        _connectionError.value = when {
+                            e is MetaFillHttpError -> "HTTP " + e.status + ": " + when (e.status) {
+                                401, 403 -> "인증 실패: 토큰 또는 접근 권한을 확인하세요."
+                                404 -> "모바일 태그 편집 API를 찾을 수 없습니다."
+                                502, 503, 504 -> "서버 또는 MA 연결을 확인하세요."
+                                in 300..399 -> "서버가 다른 주소로 이동을 요청했습니다."
+                                else -> "서버 요청 실패"
+                            }
+                            e::class.simpleName?.contains("Timeout", ignoreCase = true) == true -> "연결 시간 초과"
+                            e::class.simpleName?.contains("SSL", ignoreCase = true) == true -> "HTTPS 인증서 오류"
+                            e::class.simpleName?.contains("UnknownHost", ignoreCase = true) == true -> "서버 주소를 찾을 수 없습니다."
+                            e::class.simpleName?.contains("Connect", ignoreCase = true) == true -> "서버 연결 실패: 주소와 포트를 확인하세요."
+                            e is kotlinx.serialization.SerializationException -> "서버 응답 형식이 올바르지 않습니다."
+                            else -> "연결 실패 (" + (e::class.simpleName ?: "알 수 없는 오류") + ")"
+                        }
                     }
                     delay(10_000)
                 }
@@ -231,10 +254,12 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
             val detail = runCatching {
                 (json.parseToJsonElement(text) as? JsonObject)?.get("detail") as? JsonPrimitive
             }.getOrNull()?.contentOrNull
-            error("HTTP " + response.status.value + ": " + (detail ?: "MetaFill 요청 실패"))
+            throw MetaFillHttpError(response.status.value, detail)
         }
         return text
     }
+
+    private class MetaFillHttpError(val status: Int, detail: String?) : IllegalStateException("HTTP $status: " + (detail ?: "MetaFill 요청 실패"))
 
     companion object {
         private val SUPPORTED_EXTENSIONS = setOf("flac", "mp3", "m4a", "ogg", "opus")

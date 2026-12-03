@@ -12,6 +12,9 @@ import io.music_assistant.client.settings.SettingsRepository
 import io.music_assistant.client.utils.AppVersion
 import io.music_assistant.client.utils.LocalNetworkOnboardingResources
 import io.music_assistant.client.utils.LocalNetworkPermissionGate
+import io.music_assistant.client.utils.SessionState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +94,7 @@ class SettingsViewModel(
         _hasCrashLog.value = false
     }
 
-    fun attemptConnection(host: String, port: String, isTls: Boolean, basePath: String) {
+    fun attemptConnection(host: String, port: String, isTls: Boolean, basePath: String, replaceExisting: Boolean = false) {
         // Single-flight: a second tap (or the auto-retry) cancels any in-flight probe
         // instead of racing it for the blocked/granted state flows.
         attemptJob?.cancel()
@@ -116,6 +119,7 @@ class SettingsViewModel(
                 } else if (knownServer) {
                     _lastLocalNetworkProbeGranted.value = true
                 }
+                if (replaceExisting && !disconnectForReplacement()) return@launch
                 apiClient.connect(
                     connection = ConnectionInfo(
                         host = host,
@@ -149,13 +153,22 @@ class SettingsViewModel(
         locallyBlocked = locallyBlocked,
     )
 
-    fun attemptWebRTCConnection(remoteId: String) {
-        // Clear direct-connect probe state so a stale blocked message can't render
-        // under a WebRTC failure.
+    private suspend fun disconnectForReplacement(): Boolean {
+        if (apiClient.sessionState.value is SessionState.Disconnected) return true
+        apiClient.disconnectByUser()
+        return withTimeoutOrNull(5_000L) {
+            apiClient.sessionState.first { it is SessionState.Disconnected.ByUser }
+            true
+        } ?: false
+    }
+
+    fun attemptWebRTCConnection(remoteId: String, replaceExisting: Boolean = false) {
         _localNetworkBlocked.value = false
         _lastLocalNetworkProbeGranted.value = null
-        val parsed = io.music_assistant.client.webrtc.model.RemoteId.parse(remoteId)
-        if (parsed != null) {
+        val parsed = io.music_assistant.client.webrtc.model.RemoteId.parse(remoteId) ?: return
+        attemptJob?.cancel()
+        attemptJob = viewModelScope.launch {
+            if (replaceExisting && !disconnectForReplacement()) return@launch
             apiClient.connectWebRTC(parsed)
         }
     }

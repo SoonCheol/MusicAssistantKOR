@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,6 +179,20 @@ import org.publicvalue.multiplatform.qrcode.CameraPosition
 import org.publicvalue.multiplatform.qrcode.CodeType
 import org.publicvalue.multiplatform.qrcode.ScannerWithPermissions
 
+private data class DirectAddress(val host: String, val port: String, val basePath: String)
+
+private fun parseDirectAddress(address: String, tls: Boolean): DirectAddress {
+    val raw = address.trim()
+    val authority = raw.substringBefore('/')
+    val path = raw.substringAfter('/', "").let { if (it.isEmpty()) "" else "/$it" }
+    val host = authority.substringBefore(':').ifBlank { if (raw.isEmpty()) Defaults.URI else "" }
+    val port = if (':' in authority) authority.substringAfter(':') else if (tls) "443" else Defaults.PORT.toString()
+    return DirectAddress(host, port, path)
+}
+
+private fun formatDirectAddress(host: String, port: String, basePath: String): String =
+    host + ":" + port + ConnectionInfo.normalizeBasePath(basePath)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
@@ -255,24 +270,34 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
             ) {
                 AppVersionSection(viewModel.appVersion)
 
-                var ipAddress by remember { mutableStateOf("") }
-                var port by remember { mutableStateOf(Defaults.PORT.toString()) }
-                var isTls by remember { mutableStateOf(false) }
-                var basePath by remember { mutableStateOf("") }
-
-                LaunchedEffect(savedConnectionInfo) {
-                    savedConnectionInfo?.let {
-                        ipAddress = it.host
-                        port = it.port.toString()
-                        isTls = it.isTls
-                        basePath = it.basePath
+                var address by rememberSaveable(savedConnectionInfo?.webUrl) {
+                    mutableStateOf(savedConnectionInfo?.let { formatDirectAddress(it.host, it.port.toString(), it.basePath) }.orEmpty())
+                }
+                var isTls by rememberSaveable(savedConnectionInfo?.webUrl) { mutableStateOf(savedConnectionInfo?.isTls ?: false) }
+                var editingMa by rememberSaveable { mutableStateOf(false) }
+                val parsedAddress = parseDirectAddress(address, isTls)
+                val ipAddress = parsedAddress.host
+                val port = parsedAddress.port
+                val basePath = parsedAddress.basePath
+                val changeAddress: (String) -> Unit = { value ->
+                    val trimmed = value.trimStart()
+                    when {
+                        trimmed.startsWith("https://", ignoreCase = true) -> {
+                            isTls = true
+                            address = trimmed.substring(8)
+                        }
+                        trimmed.startsWith("http://", ignoreCase = true) -> {
+                            isTls = false
+                            address = trimmed.substring(7)
+                        }
+                        else -> address = value
                     }
                 }
 
                 // Track if we've already attempted auto-reconnect
                 // Sticky for the screen's lifetime: once the iOS permission is determined,
                 // retries no longer wait on the prompt, so suppressing repeats is intended.
-                var autoReconnectAttempted by remember { mutableStateOf(false) }
+                var autoReconnectAttempted by rememberSaveable { mutableStateOf(false) }
 
                 // Auto-reconnect on error ONLY if user hasn't changed the connection info
                 // This prevents auto-reconnect to old server when user is trying to connect to new server
@@ -282,7 +307,7 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                     val errorState = sessionState as? SessionState.Disconnected.Error
                     val connInfo = savedConnectionInfo
                     if (errorState != null &&
-                        !autoReconnectAttempted &&
+                        !autoReconnectAttempted && !editingMa &&
                         preferredMethod != "webrtc"
                     ) {
                         if (connInfo != null) {
@@ -326,104 +351,106 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 val connectAttemptInFlight by viewModel.connectAttemptInFlight
                     .collectAsStateWithLifecycle()
 
-                when (sessionState) {
-                    is SessionState.Disconnected -> {
-                        AboutSection()
-                        LocalNetworkOnboardingCard(
-                            resources = viewModel.localNetworkOnboardingResources,
-                            visible = connectionHistory.isEmpty() &&
-                                !localNetworkOnboardingShown,
-                            onGotIt = viewModel::dismissLocalNetworkOnboarding,
-                        )
+                if (sessionState is SessionState.Disconnected) {
+                    AboutSection()
+                    LocalNetworkOnboardingCard(
+                        resources = viewModel.localNetworkOnboardingResources,
+                        visible = connectionHistory.isEmpty() && !localNetworkOnboardingShown,
+                        onGotIt = viewModel::dismissLocalNetworkOnboarding,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle("서버 설정")
+                    val connected = sessionState as? SessionState.Connected
+                    when (sessionState) {
+                        is SessionState.Disconnected -> Unit
+                        SessionState.Connecting, is SessionState.Reconnecting -> {
+                            ConnectingSection(
+                                ipAddress = ipAddress,
+                                port = port,
+                                preferredMethod = preferredMethod,
+                                onCancel = { viewModel.disconnect() },
+                            )
+                        }
+                        is SessionState.Connected -> {
+                            if (connected != null) {
+                                SectionCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Music Assistant", style = MaterialTheme.typography.titleMedium)
+                                            Text(if (isAuthenticated) "연결됨" else "로그인 필요", style = MaterialTheme.typography.bodySmall)
+                                            val connectedAddress = (connected as? SessionState.Connected.Direct)?.connectionInfo?.webUrl
+                                            Text(
+                                                connectedAddress ?: stringResource(Res.string.settings_connected_webrtc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        TextButton(onClick = { editingMa = !editingMa }) {
+                                            Text(if (editingMa) "닫기" else "수정")
+                                        }
+                                    }
+                                }
+                                if (editingMa || !isAuthenticated) {
+                                    ServerInfoSection(
+                                        connectionInfo = savedConnectionInfo,
+                                        serverInfo = connected.serverInfo,
+                                        isWebRTC = connected is SessionState.Connected.WebRTC,
+                                        onDisconnect = { viewModel.disconnect() },
+                                    )
+                                    LoginSection(connected.user)
+                                }
+                            }
+                        }
+                    }
+                    if (sessionState is SessionState.Disconnected || (connected != null && editingMa)) {
                         ConnectionMethodTabs(
                             viewModel = viewModel,
+                            address = address,
                             ipAddress = ipAddress,
                             port = port,
                             isTls = isTls,
-                            onIpAddressChange = { ipAddress = it },
-                            onPortChange = { port = it },
+                            onAddressChange = changeAddress,
                             onTlsChange = { isTls = it },
                             basePath = basePath,
-                            onBasePathChange = { basePath = it },
                             onDirectConnect = {
-                                viewModel.attemptConnection(
-                                    ipAddress.ifBlank { Defaults.URI },
-                                    port,
-                                    isTls,
-                                    basePath,
-                                )
+                                editingMa = false
+                                viewModel.attemptConnection(ipAddress, port, isTls, basePath, replaceExisting = connected != null)
                             },
-                            directConnectEnabled = ipAddress.ifBlank { Defaults.URI }.isValidHost() &&
-                                    port.isIpPort() &&
-                                    basePath.isValidBasePath() &&
-                                    !connectAttemptInFlight,
+                            onWebRtcConnect = { remoteId ->
+                                editingMa = false
+                                viewModel.attemptWebRTCConnection(remoteId, replaceExisting = connected != null)
+                            },
+                            directConnectEnabled = ipAddress.isValidHost() && port.isIpPort() &&
+                                basePath.isValidBasePath() && !connectAttemptInFlight,
                             sessionState = sessionState,
                             connectionHistory = connectionHistory,
                             localNetworkBlocked = localNetworkBlocked,
                             probeGranted = probeGranted,
                         )
                     }
+                    SectionCard { MobileTagSettingsSection() }
+                }
 
-                    SessionState.Connecting -> {
-                        ConnectingSection(
-                            ipAddress = ipAddress.ifBlank { Defaults.URI },
-                            port = port,
-                            preferredMethod = preferredMethod,
-                            onCancel = { viewModel.disconnect() },
-                        )
-                    }
-
-                    is SessionState.Reconnecting -> {
-                        ConnectingSection(
-                            ipAddress = ipAddress.ifBlank { Defaults.URI },
-                            port = port,
-                            preferredMethod = preferredMethod,
-                            onCancel = { viewModel.disconnect() },
-                        )
-                    }
-
-                    is SessionState.Connected -> {
-                        val connectedState = sessionState as SessionState.Connected
-
-                        // Server Info Section (always shown when connected)
-                        ServerInfoSection(
-                            connectionInfo = savedConnectionInfo,
-                            serverInfo = connectedState.serverInfo,
-                            isWebRTC = connectedState is SessionState.Connected.WebRTC,
-                            onDisconnect = { viewModel.disconnect() },
-                        )
-
-                        LoginSection(connectedState.user)
-
-                        when (dataConnection) {
-                            is DataConnectionState.Authenticated -> {
-                                // State 4: Connected and authenticated
-
-                                // Local Player Section
-                                SendspinSettingsSection(
-                                    enabled = sendspinEnabled,
-                                    settings = sendspinDraft,
-                                    isSavable = isSendspinSavable,
-                                    isResettable = isSendspinResettable,
-                                    isConfirmationPending = isSendspinConfirmationPending,
-                                    onEnabledChange = sendspinViewModel::setEnabled,
-                                    onSettingsChange = sendspinViewModel::update,
-                                    onSave = sendspinViewModel::save,
-                                    onReset = sendspinViewModel::reset,
-                                    onConfirm = sendspinViewModel::confirm,
-                                    onDismiss = sendspinViewModel::dismiss,
-                                )
-
-                                // Car options route to the local player — only meaningful when
-                                // it's reachable (authenticated) and enabled.
-                                if (sendspinEnabled) {
-                                    CarSection()
-                                }
-                            }
-
-                            else -> Unit
-                        }
-                    }
+                if (isAuthenticated) {
+                    SendspinSettingsSection(
+                        enabled = sendspinEnabled,
+                        settings = sendspinDraft,
+                        isSavable = isSendspinSavable,
+                        isResettable = isSendspinResettable,
+                        isConfirmationPending = isSendspinConfirmationPending,
+                        onEnabledChange = sendspinViewModel::setEnabled,
+                        onSettingsChange = sendspinViewModel::update,
+                        onSave = sendspinViewModel::save,
+                        onReset = sendspinViewModel::reset,
+                        onConfirm = sendspinViewModel::confirm,
+                        onDismiss = sendspinViewModel::dismiss,
+                    )
+                    if (sendspinEnabled) CarSection()
                 }
 
                 AccentColorSection(
@@ -433,7 +460,6 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 )
 
                 RecommendationDisplaySection(viewModel)
-                SectionCard { MobileTagSettingsSection() }
                 val turntableEnabled by viewModel.turntableEnabled.collectAsStateWithLifecycle()
                 SectionCard {
                     Row(
@@ -815,15 +841,15 @@ private fun ExperimentalPill() {
 @Composable
 private fun ConnectionMethodTabs(
     viewModel: SettingsViewModel,
+    address: String,
     ipAddress: String,
     port: String,
     isTls: Boolean,
-    onIpAddressChange: (String) -> Unit,
-    onPortChange: (String) -> Unit,
+    onAddressChange: (String) -> Unit,
     onTlsChange: (Boolean) -> Unit,
     basePath: String,
-    onBasePathChange: (String) -> Unit,
     onDirectConnect: () -> Unit,
+    onWebRtcConnect: (String) -> Unit,
     directConnectEnabled: Boolean,
     sessionState: SessionState,
     connectionHistory: List<ConnectionHistoryEntry>,
@@ -886,15 +912,13 @@ private fun ConnectionMethodTabs(
             0 -> {
                 // Direct connection tab
                 DirectConnectionContent(
+                    address = address,
                     ipAddress = ipAddress,
                     port = port,
                     isTls = isTls,
                     hasToken = directHasToken,
-                    onIpAddressChange = onIpAddressChange,
-                    onPortChange = onPortChange,
+                    onAddressChange = onAddressChange,
                     onTlsChange = onTlsChange,
-                    basePath = basePath,
-                    onBasePathChange = onBasePathChange,
                     onConnect = onDirectConnect,
                     enabled = directConnectEnabled,
                     onShowHistory = { showHistoryDialog = true },
@@ -908,7 +932,7 @@ private fun ConnectionMethodTabs(
                 WebRTCConnectionContent(
                     remoteId = webrtcRemoteId,
                     onRemoteIdChange = { viewModel.setWebrtcRemoteId(it.uppercase()) },
-                    onConnect = { viewModel.attemptWebRTCConnection(webrtcRemoteId) },
+                    onConnect = { onWebRtcConnect(webrtcRemoteId) },
                     sessionState = sessionState,
                     hasToken = webrtcHasToken,
                     onShowHistory = { showHistoryDialog = true },
@@ -939,10 +963,8 @@ private fun ConnectionMethodTabs(
                 when (entry.type) {
                     ConnectionType.DIRECT -> {
                         entry.connectionInfo?.let {
-                            onIpAddressChange(it.host)
-                            onPortChange(it.port.toString())
+                            onAddressChange(formatDirectAddress(it.host, it.port.toString(), it.basePath))
                             onTlsChange(it.isTls)
-                            onBasePathChange(it.basePath)
                         }
                         viewModel.setPreferredConnectionMethod("direct")
                     }
@@ -962,15 +984,13 @@ private fun ConnectionMethodTabs(
 
 @Composable
 private fun DirectConnectionContent(
+    address: String,
     ipAddress: String,
     port: String,
     isTls: Boolean,
     hasToken: Boolean,
-    onIpAddressChange: (String) -> Unit,
-    onPortChange: (String) -> Unit,
+    onAddressChange: (String) -> Unit,
     onTlsChange: (Boolean) -> Unit,
-    basePath: String,
-    onBasePathChange: (String) -> Unit,
     onConnect: () -> Unit,
     enabled: Boolean,
     onShowHistory: () -> Unit,
@@ -979,67 +999,15 @@ private fun DirectConnectionContent(
 ) {
     val focusManager = LocalFocusManager.current
 
-    // Host input
     TextField(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        value = ipAddress,
-        onValueChange = onIpAddressChange,
-        label = { Text(stringResource(Res.string.settings_server_host)) },
-        placeholder = { Text(Defaults.URI) },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        value = address,
+        onValueChange = onAddressChange,
+        label = { Text("서버 주소") },
+        placeholder = { Text("192.168.0.100:8095 또는 ma.example.com") },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        keyboardActions = KeyboardActions(
-            onNext = { focusManager.moveFocus(FocusDirection.Down) },
-        ),
-        colors = TextFieldDefaults.colors(
-            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-        ),
-    )
-
-    // Base path input — for a reverse proxy that serves the server under a sub-path.
-    TextField(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        value = basePath,
-        onValueChange = onBasePathChange,
-        label = { Text(stringResource(Res.string.settings_server_base_path)) },
-        placeholder = { Text("/ma") },
-        supportingText = { Text(stringResource(Res.string.settings_server_base_path_hint)) },
-        isError = !basePath.isValidBasePath(),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        keyboardActions = KeyboardActions(
-            onNext = { focusManager.moveFocus(FocusDirection.Down) },
-        ),
-        colors = TextFieldDefaults.colors(
-            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-        ),
-    )
-
-    // Port input
-    TextField(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        value = port,
-        onValueChange = onPortChange,
-        label = { Text(stringResource(Res.string.settings_port)) },
-        placeholder = { Text("8095") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Number,
-            imeAction = ImeAction.Done,
-        ),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-        colors = TextFieldDefaults.colors(
-            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-        ),
     )
 
     // TLS toggle
@@ -1053,7 +1021,7 @@ private fun DirectConnectionContent(
             checked = isTls,
             onCheckedChange = onTlsChange,
         )
-        Text(stringResource(Res.string.settings_use_tls))
+        Text("HTTPS 사용")
     }
 
     if (isTls) {
@@ -1064,21 +1032,6 @@ private fun DirectConnectionContent(
             onAliasChange = onClientCertificateAliasChange,
         )
     }
-
-    // Live preview of the address the app will actually contact.
-    Text(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        text = ConnectionInfo.previewWsUrl(
-            ipAddress.ifBlank { Defaults.URI },
-            port,
-            isTls,
-            basePath,
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 
     // Connect button + history icon
     Row(
