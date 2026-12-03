@@ -7,7 +7,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import io.music_assistant.client.data.model.server.Scope
-import io.music_assistant.client.data.repository.MobileTagRepository
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -256,8 +255,6 @@ private fun <T> PlayableItemWithMenu(
     var showRemoveConfirmation by remember { mutableStateOf(false) }
     var showRemovePlaylistConfirmation by remember { mutableStateOf(false) }
     var tagTrack by remember { mutableStateOf<Track?>(null) }
-    val tagRepository = koinInject<MobileTagRepository>()
-    val tagAvailability by tagRepository.availability.collectAsState()
     val canEditTags = LocalGrantedScopes.current.has(Scope.LIBRARY_MANAGE)
 
     // The tap action for this item's (kind, context) pair (PLAY_NOW outside customizable
@@ -330,7 +327,7 @@ private fun <T> PlayableItemWithMenu(
                 DropdownMenuItem(
                     text = { Text("태그 편집") },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                    enabled = canEditTags && tagRepository.canEdit(item, tagAvailability),
+                    enabled = canEditTags,
                     onClick = {
                         tagTrack = item
                         expandedItemId = null

@@ -51,6 +51,7 @@ import coil3.compose.AsyncImage
 import io.music_assistant.client.data.model.client.items.Track
 import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.data.repository.MobileTagSession
+import io.music_assistant.client.data.repository.MobileTagTarget
 import io.music_assistant.client.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -112,6 +113,9 @@ internal fun MobileTagSettingsSection() {
 @Composable
 internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
     val repository = koinInject<MobileTagRepository>()
+    val availability by repository.availability.collectAsState()
+    val targets = repository.targetsFor(track, availability)
+    var chosenTarget by remember(track) { mutableStateOf<MobileTagTarget?>(null) }
     var session by remember(track) { mutableStateOf<MobileTagSession?>(null) }
     var loading by remember(track) { mutableStateOf(true) }
     var busy by remember(track) { mutableStateOf(false) }
@@ -122,20 +126,28 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
     suspend fun load() {
         loading = true
         try {
-            session = repository.open(track)
+            if (targets.size > 1 && chosenTarget == null) {
+                session = null
+                message = "편집할 원본 파일을 선택하세요."
+                return
+            }
+            session = repository.open(track, chosenTarget)
             needsReload = false
             retryRefresh = false
             message = null
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IllegalStateException) {
+            session = null
+            message = e.message ?: "원본 파일 태그를 읽을 수 없습니다."
         } catch (_: Exception) {
             session = null
-            message = "원본 파일 태그를 읽을 수 없습니다. MetaFill 연결과 파일 공급자를 확인하세요."
+            message = "원본 파일 태그 읽기 실패: 서버 연결 또는 응답 형식을 확인하세요."
         } finally {
             loading = false
         }
     }
-    LaunchedEffect(track) { load() }
+    LaunchedEffect(track, chosenTarget) { load() }
     ModalBottomSheet(
         onDismissRequest = { if (!busy) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -152,7 +164,14 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (loading) Text("원본 태그 불러오는 중…")
-            if (needsReload || (session == null && !loading)) {
+            if (session == null && !loading && targets.size > 1 && chosenTarget == null) {
+                targets.forEach { target ->
+                    OutlinedButton(onClick = { chosenTarget = target }, modifier = Modifier.fillMaxWidth()) {
+                        Text(target.providerItemId)
+                    }
+                }
+            }
+            if (needsReload || (session == null && !loading && (targets.size <= 1 || chosenTarget != null))) {
                 TextButton(enabled = !busy && !loading, onClick = { scope.launch { load() } }) { Text("다시 불러오기") }
             }
             val current = session

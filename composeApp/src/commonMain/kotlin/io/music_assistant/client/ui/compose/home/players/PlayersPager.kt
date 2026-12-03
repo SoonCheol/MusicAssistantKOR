@@ -5,7 +5,6 @@
 package io.music_assistant.client.ui.compose.home.players
 
 import io.music_assistant.client.data.model.server.Scope
-import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.ui.compose.common.items.MobileTagSheet
 import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -1087,8 +1086,6 @@ private fun PlayerOverflowMenu(
     var queueDjMenuExpanded by remember { mutableStateOf(false) }
     val currentTrack = currentPlayer.queueInfo?.currentItem?.track as? Track
     var tagTrack by remember { mutableStateOf<Track?>(null) }
-    val tagRepository = koinInject<MobileTagRepository>()
-    val tagAvailability by tagRepository.availability.collectAsState()
     val canEditTags = LocalGrantedScopes.current.has(Scope.LIBRARY_MANAGE)
 
     val queueData = currentPlayer.queue as? DataState.Data
@@ -1271,7 +1268,7 @@ private fun PlayerOverflowMenu(
                 OverflowMenuOption(
                     title = "태그 편집",
                     icon = Icons.Default.Edit,
-                    enabled = canEditTags && tagRepository.canEdit(track, tagAvailability),
+                    enabled = canEditTags,
                     onClick = { tagTrack = track },
                 ),
             )

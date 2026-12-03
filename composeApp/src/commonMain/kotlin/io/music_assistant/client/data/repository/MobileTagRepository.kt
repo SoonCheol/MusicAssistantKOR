@@ -135,25 +135,29 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
         }
     }
 
-    fun canEdit(track: Track, available: MobileTagAvailability?): Boolean = targetFor(track, available) != null
-
-    private fun targetFor(track: Track, available: MobileTagAvailability?): MobileTagTarget? {
-        if (available == null || settings.mobileTagConnection.value != available.connection) return null
-        val mapping = track.providerMappings?.singleOrNull() ?: return null
-        if (!mapping.available || mapping.providerDomain != "filesystem_local"
-            || mapping.providerInstance != available.providerInstance
-        ) return null
-        val path = mapping.itemId
-        if (path.isBlank() || path.startsWith("/") || path.startsWith("\\") ||
-            path.split('/').any { it == ".." } ||
-            path.substringAfterLast('.', "").lowercase() !in available.extensions
-        ) return null
-        return MobileTagTarget(mapping.providerInstance, path)
+    fun targetsFor(track: Track, available: MobileTagAvailability?): List<MobileTagTarget> {
+        if (available == null || settings.mobileTagConnection.value != available.connection) return emptyList()
+        val candidates = track.providerMappings.orEmpty().filter {
+            it.providerDomain == "filesystem_local" &&
+                it.providerInstance == available.providerInstance
+        }.mapNotNull { mapping ->
+            val path = mapping.itemId
+            if (path.isBlank() || path.startsWith("/") || path.startsWith("\\") ||
+                path.split('/').any { it == ".." } ||
+                path.substringAfterLast('.', "").lowercase() !in available.extensions
+            ) null else MobileTagTarget(mapping.providerInstance, path)
+        }.distinct()
+        // A folder/provider track already identifies the exact file.
+        return candidates.firstOrNull {
+            track.provider == it.providerInstance && track.itemId == it.providerItemId
+        }?.let { listOf(it) } ?: candidates
     }
 
-    suspend fun open(track: Track): MobileTagSession {
+    suspend fun open(track: Track, selectedTarget: MobileTagTarget? = null): MobileTagSession {
         val status = availability.value ?: error("Music MetaFill에 연결되지 않았습니다.")
-        val target = targetFor(track, status) ?: error("편집 가능한 로컬 음악 파일이 아닙니다.")
+        val targets = targetsFor(track, status)
+        val target = selectedTarget?.takeIf { it in targets } ?: targets.singleOrNull()
+            ?: error(if (targets.isEmpty()) "등록된 NAS 원본 파일을 찾을 수 없습니다." else "편집할 원본 파일을 선택하세요.")
         val file = json.decodeFromString(
             MobileTagFile.serializer(),
             request(status.connection, "read", target.body()),
@@ -227,7 +231,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
             val detail = runCatching {
                 (json.parseToJsonElement(text) as? JsonObject)?.get("detail") as? JsonPrimitive
             }.getOrNull()?.contentOrNull
-            error(detail ?: "MetaFill 요청 실패 (HTTP " + response.status.value + ")")
+            error("HTTP " + response.status.value + ": " + (detail ?: "MetaFill 요청 실패"))
         }
         return text
     }
