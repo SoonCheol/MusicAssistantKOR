@@ -37,6 +37,7 @@ private data class MobileTagCapabilities(
     val version: Int,
     @SerialName("provider_instance") val providerInstance: String,
     val fields: List<String>,
+    val extensions: List<String> = listOf(".flac", ".mp3", ".m4a", ".ogg"),
 )
 
 @Serializable
@@ -70,6 +71,7 @@ data class MobileTagAvailability internal constructor(
     internal val connection: MobileTagConnection,
     val providerInstance: String,
     val fields: Set<String>,
+    val extensions: Set<String>,
 )
 
 data class MobileTagTarget internal constructor(val providerInstance: String, val providerItemId: String)
@@ -113,7 +115,11 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
                         )
                         _availability.value = if (info.version == 1 && info.providerInstance.isNotBlank()
                             && REQUIRED_FIELDS.all { it in info.fields }
-                        ) MobileTagAvailability(connection, info.providerInstance, info.fields.toSet()) else null
+                        ) MobileTagAvailability(
+                            connection, info.providerInstance, info.fields.toSet(),
+                            info.extensions.map { it.trim().removePrefix(".").lowercase() }
+                                .filter { it in SUPPORTED_EXTENSIONS }.toSet(),
+                        ) else null
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -136,7 +142,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
         val path = mapping.itemId
         if (path.isBlank() || path.startsWith("/") || path.startsWith("\\") ||
             path.split('/').any { it == ".." } ||
-            path.substringAfterLast('.', "").lowercase() !in setOf("flac", "mp3", "m4a", "ogg")
+            path.substringAfterLast('.', "").lowercase() !in available.extensions
         ) return null
         return MobileTagTarget(mapping.providerInstance, path)
     }
@@ -218,6 +224,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
     }
 
     companion object {
+        private val SUPPORTED_EXTENSIONS = setOf("flac", "mp3", "m4a", "ogg", "opus")
         val REQUIRED_FIELDS = setOf("title", "artist", "album", "albumartist", "year", "track", "genre")
         fun validConnection(url: String, token: String): Boolean =
             url.matches(Regex("""https?://[^/\s@?#]+(?:/[^\s?#]*)?""")) &&
