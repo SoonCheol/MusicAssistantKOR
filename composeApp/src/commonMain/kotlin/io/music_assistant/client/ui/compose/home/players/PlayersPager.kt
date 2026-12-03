@@ -2,12 +2,12 @@
 // KOR build refresh: retain the expanded player's back-arrow collapse control.
 @file:Suppress("MagicNumber")
 
+package io.music_assistant.client.ui.compose.home.players
+
 import io.music_assistant.client.data.model.server.Scope
 import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.ui.compose.common.items.MobileTagSheet
 import androidx.compose.runtime.collectAsState
-package io.music_assistant.client.ui.compose.home.players
-
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
