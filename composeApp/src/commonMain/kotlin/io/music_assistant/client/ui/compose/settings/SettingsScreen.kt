@@ -1,5 +1,6 @@
 package io.music_assistant.client.ui.compose.settings
 
+import io.music_assistant.client.ui.compose.common.items.MobileTagSettingsSection
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -432,6 +433,7 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 )
 
                 RecommendationDisplaySection(viewModel)
+                SectionCard { MobileTagSettingsSection() }
                 val turntableEnabled by viewModel.turntableEnabled.collectAsStateWithLifecycle()
                 SectionCard {
                     Row(

@@ -1,5 +1,11 @@
 package io.music_assistant.client.ui.compose.common.items
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import io.music_assistant.client.data.model.server.Scope
+import io.music_assistant.client.data.repository.MobileTagRepository
+import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.DropdownMenu
@@ -246,6 +252,10 @@ private fun <T> PlayableItemWithMenu(
     var showCustomizeDialog by rememberSaveable { mutableStateOf(false) }
     var showRemoveConfirmation by remember { mutableStateOf(false) }
     var showRemovePlaylistConfirmation by remember { mutableStateOf(false) }
+    var tagTrack by remember { mutableStateOf<Track?>(null) }
+    val tagRepository = koinInject<MobileTagRepository>()
+    val tagAvailability by tagRepository.availability.collectAsState()
+    val canEditTags = LocalGrantedScopes.current.has(Scope.LIBRARY_MANAGE)
 
     // The tap action for this item's (kind, context) pair (PLAY_NOW outside customizable
     // screens). Null when the item isn't playable — then a tap opens the menu instead.
@@ -313,8 +323,20 @@ private fun <T> PlayableItemWithMenu(
                     ItemAction.Customize -> showCustomizeDialog = true
                 }
             }
+            if (item is Track) {
+                DropdownMenuItem(
+                    text = { Text("태그 편집") },
+                    enabled = canEditTags && tagRepository.canEdit(item, tagAvailability),
+                    onClick = {
+                        tagTrack = item
+                        expandedItemId = null
+                    },
+                )
+            }
             navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) }
         }
+
+        tagTrack?.let { MobileTagSheet(it, onDismiss = { tagTrack = null }) }
 
         if (showPlaylistDialog && playlistActions != null) {
             AddToPlaylistDialog(

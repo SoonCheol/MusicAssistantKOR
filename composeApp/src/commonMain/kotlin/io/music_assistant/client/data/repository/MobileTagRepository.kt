@@ -1,0 +1,226 @@
+package io.music_assistant.client.data.repository
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.music_assistant.client.data.model.client.items.Track
+import io.music_assistant.client.settings.SettingsRepository
+import io.music_assistant.client.settings.SettingsRepository.MobileTagConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+@Serializable
+private data class MobileTagCapabilities(
+    val version: Int,
+    @SerialName("provider_instance") val providerInstance: String,
+    val fields: List<String>,
+)
+
+@Serializable
+data class MobileTagFile(
+    @SerialName("library_uri") val libraryUri: String,
+    val revision: String,
+    val filename: String,
+    val size: Long,
+    val format: String,
+    val duration: Double,
+    @SerialName("sample_rate") val sampleRate: Int,
+    val bitrate: Int,
+    val values: Map<String, String>,
+    val lyrics: String = "",
+    @SerialName("has_synced") val hasSynced: Boolean = false,
+    val ids: Map<String, JsonElement> = emptyMap(),
+    @SerialName("has_cover") val hasCover: Boolean = false,
+    @SerialName("cover_base64") val coverBase64: String? = null,
+)
+
+@Serializable
+data class MobileTagSaveResult(
+    @SerialName("file_status") val fileStatus: String? = null,
+    val file: MobileTagFile? = null,
+    @SerialName("ma_status") val maStatus: String,
+    val message: String? = null,
+    @SerialName("ma_message") val maMessage: String? = null,
+)
+
+data class MobileTagAvailability internal constructor(
+    internal val connection: MobileTagConnection,
+    val providerInstance: String,
+    val fields: Set<String>,
+)
+
+data class MobileTagTarget internal constructor(val providerInstance: String, val providerItemId: String)
+data class MobileTagSession internal constructor(
+    internal val connection: MobileTagConnection,
+    val target: MobileTagTarget,
+    val file: MobileTagFile,
+)
+
+/**
+ * Separate HTTP client, token, and polling state. MA connections/playback never wait for MetaFill.
+ * The backend binds the provider item to a library track, writes the file, and refreshes that
+ * same MA server. Do not send a second refresh from a potentially changed app session.
+ */
+class MobileTagRepository(private val settings: SettingsRepository, private val scope: CoroutineScope) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val client by lazy {
+        HttpClient {
+            followRedirects = false
+            expectSuccess = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000
+                socketTimeoutMillis = 210_000
+                requestTimeoutMillis = 210_000
+            }
+        }
+    }
+    private val _availability = MutableStateFlow<MobileTagAvailability?>(null)
+    val availability = _availability.asStateFlow()
+
+    init {
+        scope.launch {
+            settings.mobileTagConnection.collectLatest { connection ->
+                _availability.value = null
+                if (connection == null || !validConnection(connection.url, connection.token)) return@collectLatest
+                while (true) {
+                    try {
+                        val info = json.decodeFromString(
+                            MobileTagCapabilities.serializer(),
+                            request(connection, "capabilities", timeoutMs = 5_000),
+                        )
+                        _availability.value = if (info.version == 1 && info.providerInstance.isNotBlank()
+                            && REQUIRED_FIELDS.all { it in info.fields }
+                        ) MobileTagAvailability(connection, info.providerInstance, info.fields.toSet()) else null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _availability.value = null
+                    }
+                    delay(10_000)
+                }
+            }
+        }
+    }
+
+    fun canEdit(track: Track, available: MobileTagAvailability?): Boolean = targetFor(track, available) != null
+
+    private fun targetFor(track: Track, available: MobileTagAvailability?): MobileTagTarget? {
+        if (available == null || settings.mobileTagConnection.value != available.connection) return null
+        val mapping = track.providerMappings?.singleOrNull() ?: return null
+        if (!mapping.available || mapping.providerDomain != "filesystem_local"
+            || mapping.providerInstance != available.providerInstance
+        ) return null
+        val path = mapping.itemId
+        if (path.isBlank() || path.startsWith("/") || path.startsWith("\\") ||
+            path.split('/').any { it == ".." } ||
+            path.substringAfterLast('.', "").lowercase() !in setOf("flac", "mp3", "m4a", "ogg")
+        ) return null
+        return MobileTagTarget(mapping.providerInstance, path)
+    }
+
+    suspend fun open(track: Track): MobileTagSession {
+        val status = availability.value ?: error("Music MetaFill에 연결되지 않았습니다.")
+        val target = targetFor(track, status) ?: error("편집 가능한 로컬 음악 파일이 아닙니다.")
+        val file = json.decodeFromString(
+            MobileTagFile.serializer(),
+            request(status.connection, "read", target.body()),
+        )
+        check(file.libraryUri.startsWith("library://track/")) { "MA 라이브러리 곡을 확인할 수 없습니다." }
+        if (track.provider == "library") {
+            check(track.uri == file.libraryUri) { "MA 라이브러리 곡이 일치하지 않습니다." }
+        }
+        check(file.revision.matches(Regex("[0-9a-f]{64}"))) { "파일 리비전이 올바르지 않습니다." }
+        return MobileTagSession(status.connection, target, file)
+    }
+
+    suspend fun save(
+        session: MobileTagSession,
+        values: Map<String, String>,
+        lyrics: String?,
+        coverBase64: String?,
+        ids: Map<String, JsonElement>,
+    ): MobileTagSaveResult = scope.async {
+        val body = buildJsonObject {
+            session.target.body().forEach { (k, v) -> put(k, v) }
+            put("library_uri", session.file.libraryUri)
+            put("expected_revision", session.file.revision)
+            put("values", JsonObject(values.mapValues { JsonPrimitive(it.value) }))
+            lyrics?.let { put("lyrics", it) }
+            coverBase64?.let { put("cover_base64", it) }
+            if (ids.isNotEmpty()) put("ids", JsonObject(ids))
+        }
+        json.decodeFromString(MobileTagSaveResult.serializer(), request(session.connection, "save", body))
+    }.await()
+
+    suspend fun refresh(session: MobileTagSession): MobileTagSaveResult = scope.async {
+        val body = buildJsonObject {
+            session.target.body().forEach { (k, v) -> put(k, v) }
+            put("library_uri", session.file.libraryUri)
+            put("expected_revision", session.file.revision)
+        }
+        json.decodeFromString(MobileTagSaveResult.serializer(), request(session.connection, "refresh", body))
+    }.await()
+
+    private fun MobileTagTarget.body() = buildJsonObject {
+        put("provider_instance", providerInstance)
+        put("provider_item_id", providerItemId)
+    }
+
+    private suspend fun request(
+        connection: MobileTagConnection,
+        endpoint: String,
+        body: JsonObject? = null,
+        timeoutMs: Long = 210_000,
+    ): String {
+        check(settings.mobileTagConnection.value == connection) { "MetaFill 연결 설정이 변경되었습니다." }
+        check(validConnection(connection.url, connection.token)) { "MetaFill 연결 설정이 올바르지 않습니다." }
+        val url = connection.url.trimEnd('/') + "/api/mobile-tags/" + endpoint
+        val response = if (body == null) client.get(url) {
+            header(HttpHeaders.Authorization, "Bearer " + connection.token)
+            timeout { requestTimeoutMillis = timeoutMs }
+        } else client.post(url) {
+            header(HttpHeaders.Authorization, "Bearer " + connection.token)
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+            timeout { requestTimeoutMillis = timeoutMs }
+        }
+        val text = response.bodyAsText()
+        if (response.status.value !in 200..299) {
+            val detail = runCatching {
+                (json.parseToJsonElement(text) as? JsonObject)?.get("detail") as? JsonPrimitive
+            }.getOrNull()?.contentOrNull
+            error(detail ?: "MetaFill 요청 실패 (HTTP " + response.status.value + ")")
+        }
+        return text
+    }
+
+    companion object {
+        val REQUIRED_FIELDS = setOf("title", "artist", "album", "albumartist", "year", "track", "genre")
+        fun validConnection(url: String, token: String): Boolean =
+            url.matches(Regex("""https?://[^/\s@?#]+(?:/[^\s?#]*)?""")) &&
+                token.isNotBlank() && token.none { it.isWhitespace() }
+    }
+}

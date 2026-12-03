@@ -2,6 +2,10 @@
 // KOR build refresh: retain the expanded player's back-arrow collapse control.
 @file:Suppress("MagicNumber")
 
+import io.music_assistant.client.data.model.server.Scope
+import io.music_assistant.client.data.repository.MobileTagRepository
+import io.music_assistant.client.ui.compose.common.items.MobileTagSheet
+import androidx.compose.runtime.collectAsState
 package io.music_assistant.client.ui.compose.home.players
 
 import androidx.compose.animation.AnimatedVisibility
@@ -1081,6 +1085,10 @@ private fun PlayerOverflowMenu(
     var transferMenuExpanded by remember { mutableStateOf(false) }
     var queueDjMenuExpanded by remember { mutableStateOf(false) }
     val currentTrack = currentPlayer.queueInfo?.currentItem?.track as? Track
+    var tagTrack by remember { mutableStateOf<Track?>(null) }
+    val tagRepository = koinInject<MobileTagRepository>()
+    val tagAvailability by tagRepository.availability.collectAsState()
+    val canEditTags = LocalGrantedScopes.current.has(Scope.LIBRARY_MANAGE)
 
     val queueData = currentPlayer.queue as? DataState.Data
     val queueInfo = queueData?.data?.info
@@ -1257,8 +1265,19 @@ private fun PlayerOverflowMenu(
                 ),
             )
         }
+        currentTrack?.let { track ->
+            add(
+                OverflowMenuOption(
+                    title = "태그 편집",
+                    enabled = canEditTags && tagRepository.canEdit(track, tagAvailability),
+                    onClick = { tagTrack = track },
+                ),
+            )
+        }
         addAll(navigationOptions)
     }
+
+    tagTrack?.let { MobileTagSheet(it, onDismiss = { tagTrack = null }) }
 
     // Divider only when both groups are present.
     val menuOptions: List<OverflowMenuEntry> = buildList {

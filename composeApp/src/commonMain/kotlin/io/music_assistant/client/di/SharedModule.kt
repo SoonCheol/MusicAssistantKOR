@@ -1,5 +1,6 @@
 package io.music_assistant.client.di
 
+import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.api.DeepLinkBus
 import io.music_assistant.client.api.ErrorMessageBus
 import io.music_assistant.client.api.KtorServiceClient
@@ -209,6 +210,7 @@ fun sharedModule(
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             )
         }
+        single { MobileTagRepository(get(), CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
         singleOf(::LibrarySortRepository)   // Library sort choices; caches the 2.11 sort_options
         singleOf(::MainDataSource)          // Singleton - held by foreground service
         single<ItemDetailsMainDataSource> { get<MainDataSource>() }

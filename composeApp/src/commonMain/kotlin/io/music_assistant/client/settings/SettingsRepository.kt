@@ -108,6 +108,32 @@ class SettingsRepository(
         _turntableEnabled.update { enabled }
     }
 
+    // Optional MetaFill integration. Credentials live only in the secrets store.
+    data class MobileTagConnection(val url: String, val token: String) {
+        override fun toString(): String = "MobileTagConnection(redacted)"
+    }
+
+    private val _mobileTagConnection = MutableStateFlow(
+        secrets.getStringOrNull("kor_metafill_url")?.takeIf { it.isNotBlank() }?.let { url ->
+            secrets.getStringOrNull("kor_metafill_token")?.takeIf { it.isNotBlank() }?.let { token ->
+                MobileTagConnection(url, token)
+            }
+        },
+    )
+    val mobileTagConnection = _mobileTagConnection.asStateFlow()
+
+    fun setMobileTagConnection(url: String, token: String) {
+        val connection = if (url.isBlank() || token.isBlank()) null else MobileTagConnection(url, token)
+        if (connection == null) {
+            secrets.remove("kor_metafill_url")
+            secrets.remove("kor_metafill_token")
+        } else {
+            secrets.putString("kor_metafill_url", connection.url)
+            secrets.putString("kor_metafill_token", connection.token)
+        }
+        _mobileTagConnection.value = connection
+    }
+
     private val _accentColor = MutableStateFlow(
         settings.getStringOrNull("accent_color").let { stored ->
             AccentColor.entries.firstOrNull { it.name == stored } ?: AccentColor.DEFAULT
