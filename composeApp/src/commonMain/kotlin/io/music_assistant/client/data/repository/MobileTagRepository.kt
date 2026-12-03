@@ -38,6 +38,7 @@ private data class MobileTagCapabilities(
     @SerialName("provider_instance") val providerInstance: String,
     val fields: List<String>,
     val extensions: List<String> = listOf(".flac", ".mp3", ".m4a", ".ogg"),
+    val rename: Boolean = false,
 )
 
 @Serializable
@@ -61,6 +62,7 @@ data class MobileTagFile(
 @Serializable
 data class MobileTagSaveResult(
     @SerialName("file_status") val fileStatus: String? = null,
+    @SerialName("provider_item_id") val providerItemId: String? = null,
     val file: MobileTagFile? = null,
     @SerialName("ma_status") val maStatus: String,
     val message: String? = null,
@@ -72,6 +74,7 @@ data class MobileTagAvailability internal constructor(
     val providerInstance: String,
     val fields: Set<String>,
     val extensions: Set<String>,
+    val rename: Boolean,
 )
 
 data class MobileTagTarget internal constructor(val providerInstance: String, val providerItemId: String)
@@ -119,6 +122,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
                             connection, info.providerInstance, info.fields.toSet(),
                             info.extensions.map { it.trim().removePrefix(".").lowercase() }
                                 .filter { it in SUPPORTED_EXTENSIONS }.toSet(),
+                            info.rename,
                         ) else null
                     } catch (e: CancellationException) {
                         throw e
@@ -168,6 +172,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
         lyrics: String?,
         coverBase64: String?,
         ids: Map<String, JsonElement>,
+        filenameStem: String? = null,
     ): MobileTagSaveResult = scope.async {
         val body = buildJsonObject {
             session.target.body().forEach { (k, v) -> put(k, v) }
@@ -177,6 +182,10 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
             lyrics?.let { put("lyrics", it) }
             coverBase64?.let { put("cover_base64", it) }
             if (ids.isNotEmpty()) put("ids", JsonObject(ids))
+            filenameStem?.let {
+                check(availability.value?.rename == true) { "서버가 파일명 변경을 지원하지 않습니다." }
+                put("filename_stem", it)
+            }
         }
         json.decodeFromString(MobileTagSaveResult.serializer(), request(session.connection, "save", body))
     }.await()

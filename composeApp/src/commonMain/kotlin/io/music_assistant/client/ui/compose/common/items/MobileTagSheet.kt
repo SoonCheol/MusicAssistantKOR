@@ -1,6 +1,21 @@
 package io.music_assistant.client.ui.compose.common.items
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -142,19 +157,24 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
             }
             val current = session
             if (current != null) {
-                key(current.file.revision) {
+                key(current.file.revision, current.file.filename) {
                     MobileTagFields(
                         session = current,
                         enabled = !busy && !needsReload && !retryRefresh,
                         onCancel = { if (!busy) onDismiss() },
-                        onSave = { values, lyrics, cover, ids ->
+                        onSave = { values, lyrics, cover, ids, filenameStem ->
                             if (!busy) {
                                 busy = true
                                 message = "원본 저장 및 MA 갱신 중…"
                                 scope.launch {
                                     try {
-                                        val result = repository.save(current, values, lyrics, cover, ids)
-                                        result.file?.let { session = current.copy(file = it) }
+                                        val result = repository.save(current, values, lyrics, cover, ids, filenameStem)
+                                        result.file?.let { updated ->
+                                            session = current.copy(
+                                                file = updated,
+                                                target = current.target.copy(providerItemId = result.providerItemId ?: current.target.providerItemId),
+                                            )
+                                        }
                                         retryRefresh = result.maStatus == "pending" && result.file != null
                                         needsReload = result.file == null
                                         val fileText = when (result.fileStatus) {
@@ -168,6 +188,7 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
                                             " · MA 갱신 미완료"
                                         }
                                         result.message?.takeIf { it.isNotBlank() }?.let { message += "\n" + it }
+                                        result.maMessage?.takeIf { it.isNotBlank() }?.let { message += "\n" + it }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Exception) {
@@ -224,9 +245,15 @@ private fun MobileTagFields(
     session: MobileTagSession,
     enabled: Boolean,
     onCancel: () -> Unit,
-    onSave: (Map<String, String>, String?, String?, Map<String, JsonElement>) -> Unit,
+    onSave: (Map<String, String>, String?, String?, Map<String, JsonElement>, String?) -> Unit,
 ) {
     val file = session.file
+    val repository = koinInject<MobileTagRepository>()
+    val availability by repository.availability.collectAsState()
+    val renameEnabled = availability?.connection == session.connection && availability?.rename == true
+    val originalStem = file.filename.substringBeforeLast('.', file.filename)
+    val extension = file.filename.substringAfterLast('.', "")
+    var filenameStem by remember(file.revision, file.filename) { mutableStateOf(originalStem) }
     var values by remember(file.revision) { mutableStateOf(file.values) }
     var lyrics by remember(file.revision) { mutableStateOf(file.lyrics) }
     var ids by remember(file.revision) { mutableStateOf(idLabels.associate { it.first to idText(file.ids[it.first]) }) }
@@ -244,46 +271,60 @@ private fun MobileTagFields(
     val coverBytes = remember(cover, file.coverBase64) {
         cover ?: file.coverBase64?.let { runCatching { Base64.decode(it) }.getOrNull() }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(108.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(108.dp).clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
                 if (coverBytes != null) {
-                    AsyncImage(model = coverBytes, contentDescription = "음원 커버", modifier = Modifier.size(108.dp))
-                } else Text(if (file.hasCover) "커버 있음" else "커버 없음")
+                    AsyncImage(model = coverBytes, contentDescription = "음원 커버",
+                        modifier = Modifier.size(108.dp), contentScale = ContentScale.Crop)
+                } else Text(if (file.hasCover) "커버 있음" else "커버 없음",
+                    style = MaterialTheme.typography.labelMedium)
             }
             TextButton(enabled = enabled && picker != null, onClick = { picker?.invoke() }) { Text("커버 변경") }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("파일명", style = MaterialTheme.typography.labelMedium)
-            Text(file.filename, style = MaterialTheme.typography.bodyMedium)
-            Text(file.format + " · " + file.sampleRate + " Hz · " + file.bitrate + " kbps", style = MaterialTheme.typography.bodySmall)
-            Text((file.duration.toInt() / 60).toString() + ":" + (file.duration.toInt() % 60).toString().padStart(2, '0') +
-                " · " + (file.size / 1024) + " KB", style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.weight(1f).heightIn(min = 108.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            if (renameEnabled) {
+                CompactTagField(
+                    value = filenameStem,
+                    onValueChange = { filenameStem = it },
+                    label = if (extension.isEmpty()) "파일명" else ".$extension",
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = false,
+                )
+            } else {
+                Text(file.filename, style = MaterialTheme.typography.bodyMedium)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                HorizontalDivider()
+                Text(file.format + " · " + file.sampleRate + " Hz · " + file.bitrate + " kbps",
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((file.duration.toInt() / 60).toString() + ":" + (file.duration.toInt() % 60).toString().padStart(2, '0') +
+                    " · " + (file.size / 1024) + " KB", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
+    HorizontalDivider()
     @Composable
     fun Field(name: String, label: String, modifier: Modifier = Modifier) {
-        OutlinedTextField(
+        CompactTagField(
             value = values[name].orEmpty(),
             onValueChange = { value -> values = values + (name to value) },
-            label = { Text(label) }, singleLine = true, enabled = enabled,
-            modifier = modifier,
+            label = label, enabled = enabled, modifier = modifier,
         )
     }
     Field("title", "곡 제목", Modifier.fillMaxWidth())
+    Field("artist", "가수", Modifier.fillMaxWidth())
+    Field("album", "앨범", Modifier.fillMaxWidth())
+    Field("albumartist", "앨범 아티스트", Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("artist", "가수", Modifier.weight(2f))
-        Field("album", "앨범", Modifier.weight(3f))
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("albumartist", "앨범 아티스트", Modifier.weight(3f))
-        Field("genre", "장르", Modifier.weight(2f))
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("year", "발매 연도", Modifier.weight(1f))
-        Field("track", "트랙 번호", Modifier.weight(1f))
-        OutlinedTextField("", {}, label = { Text("코멘트") }, enabled = false,
-            placeholder = { Text("미지원") }, singleLine = true, modifier = Modifier.weight(2f))
+        Field("genre", "장르", Modifier.weight(1.3f))
+        Field("year", "년도", Modifier.weight(1f))
+        Field("track", "트랙", Modifier.weight(0.9f))
     }
     HorizontalDivider()
     TextButton(onClick = { showLyrics = !showLyrics }) { Text(if (showLyrics) "가사 편집 ▴" else "가사 편집 ▾") }
@@ -307,13 +348,17 @@ private fun MobileTagFields(
     val changed = values.filter { (k, v) -> v != file.values[k].orEmpty() }
     val changedIds = ids.filter { (k, v) -> v != idText(file.ids[k]) }
     val lyricsChanged = lyrics != file.lyrics
+    val filenameChanged = renameEnabled && filenameStem != originalStem
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(enabled = enabled, onClick = onCancel, modifier = Modifier.weight(1f)) { Text("취소") }
+        OutlinedButton(enabled = enabled, onClick = onCancel, modifier = Modifier.weight(1f)) { Text("취소") }
         Button(
-            enabled = enabled && (changed.isNotEmpty() || changedIds.isNotEmpty() || lyricsChanged || cover != null),
+            enabled = enabled && (changed.isNotEmpty() || changedIds.isNotEmpty() || lyricsChanged || cover != null || filenameChanged),
             modifier = Modifier.weight(1f),
             onClick = {
-                if (changedIds.values.any { it.isBlank() } || (lyricsChanged && lyrics.isBlank())) {
+                if (filenameChanged && (filenameStem.isBlank() || filenameStem != filenameStem.trim() ||
+                        filenameStem.any { it in "/\\:*?\"<>|" || it.isISOControl() } || filenameStem.endsWith('.'))) {
+                    validation = "파일명에 금지 문자나 끝 공백/마침표를 사용할 수 없습니다."
+                } else if (changedIds.values.any { it.isBlank() } || (lyricsChanged && lyrics.isBlank())) {
                     validation = "빈 ID나 가사로 기존 정보를 삭제할 수 없습니다."
                 } else {
                     val edits: Map<String, JsonElement> = changedIds.mapValues { (k, v) ->
@@ -321,11 +366,56 @@ private fun MobileTagFields(
                         else JsonPrimitive(v.trim())
                     }
                     validation = null
-                    onSave(changed, lyrics.takeIf { lyricsChanged }, cover?.let { Base64.encode(it) }, edits)
+                    onSave(changed, lyrics.takeIf { lyricsChanged }, cover?.let { Base64.encode(it) }, edits, filenameStem.takeIf { filenameChanged })
                 }
             },
         ) { Text("저장") }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactTagField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val colors = OutlinedTextFieldDefaults.colors()
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = singleLine,
+        maxLines = if (singleLine) 1 else 3,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        interactionSource = interaction,
+        modifier = modifier.padding(top = 6.dp).heightIn(min = 44.dp),
+        decorationBox = { inner ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                innerTextField = inner,
+                enabled = enabled,
+                singleLine = singleLine,
+                visualTransformation = VisualTransformation.None,
+                interactionSource = interaction,
+                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                colors = colors,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                container = {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = enabled, isError = false,
+                        interactionSource = interaction, colors = colors,
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                },
+            )
+        },
+    )
 }
 
 @Composable

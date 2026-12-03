@@ -1,5 +1,8 @@
 package io.music_assistant.client.ui.compose.common.items
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
@@ -326,6 +329,7 @@ private fun <T> PlayableItemWithMenu(
             if (item is Track) {
                 DropdownMenuItem(
                     text = { Text("태그 편집") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     enabled = canEditTags && tagRepository.canEdit(item, tagAvailability),
                     onClick = {
                         tagTrack = item

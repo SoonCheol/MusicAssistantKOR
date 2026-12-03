@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -1269,6 +1270,7 @@ private fun PlayerOverflowMenu(
             add(
                 OverflowMenuOption(
                     title = "태그 편집",
+                    icon = Icons.Default.Edit,
                     enabled = canEditTags && tagRepository.canEdit(track, tagAvailability),
                     onClick = { tagTrack = track },
                 ),
