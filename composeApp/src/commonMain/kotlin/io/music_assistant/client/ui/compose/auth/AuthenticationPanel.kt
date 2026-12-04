@@ -2,6 +2,7 @@ package io.music_assistant.client.ui.compose.auth
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -215,6 +217,13 @@ private fun BuiltinAuthForm(viewModel: AuthenticationViewModel, provider: AuthPr
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 value = username,
                 onValueChange = { viewModel.username.value = it },
+                trailingIcon = {
+                    if (username.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.username.value = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                        }
+                    }
+                },
                 label = { Text(stringResource(Res.string.auth_username)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -281,11 +290,18 @@ private fun SecretTextField(
             PasswordVisualTransformation()
         },
         trailingIcon = {
-            IconButton(onClick = { isVisible = !isVisible }) {
-                Icon(
-                    imageVector = if (isVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (isVisible) hideDescription else showDescription,
-                )
+            Row {
+                IconButton(onClick = { isVisible = !isVisible }) {
+                    Icon(
+                        imageVector = if (isVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = if (isVisible) hideDescription else showDescription,
+                    )
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                    }
+                }
             }
         },
         singleLine = true,

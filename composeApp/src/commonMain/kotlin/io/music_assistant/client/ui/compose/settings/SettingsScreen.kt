@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Delete
@@ -1003,6 +1004,13 @@ private fun DirectConnectionContent(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         value = address,
         onValueChange = onAddressChange,
+        trailingIcon = {
+            if (address.isNotEmpty()) {
+                IconButton(onClick = { onAddressChange("") }) {
+                    Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                }
+            }
+        },
         label = { Text("서버 주소") },
         placeholder = { Text("192.168.0.100:8095 또는 ma.example.com") },
         singleLine = true,
@@ -1099,6 +1107,13 @@ private fun WebRTCConnectionContent(
                 .padding(bottom = 8.dp),
             value = remoteId,
             onValueChange = onRemoteIdChange,
+            trailingIcon = {
+                if (remoteId.isNotEmpty()) {
+                    IconButton(onClick = { onRemoteIdChange("") }) {
+                        Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                    }
+                }
+            },
             label = { Text(stringResource(Res.string.settings_remote_id)) },
             placeholder = { Text("XXXXXXXX-XXXXX-XXXXX-XXXXXXXX") },
             singleLine = true,

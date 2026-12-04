@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -123,6 +127,13 @@ internal fun MobileTagSettingsSection() {
                     }
                 },
                 label = { Text("서버 주소") },
+                trailingIcon = {
+                    if (address.isNotEmpty()) {
+                        IconButton(onClick = { address = ""; tokenLinkError = null }) {
+                            Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,6 +142,13 @@ internal fun MobileTagSettingsSection() {
             }
             OutlinedTextField(
                 value = token, onValueChange = { token = it }, label = { Text("모바일 편집 토큰") },
+                trailingIcon = {
+                    if (token.isNotEmpty()) {
+                        IconButton(onClick = { token = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "입력 내용 지우기")
+                        }
+                    }
+                },
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
             TextButton(
