@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -72,12 +73,15 @@ internal fun MobileTagSettingsSection() {
     val connection by settings.mobileTagConnection.collectAsState()
     val availability by repository.availability.collectAsState()
     val connectionError by repository.connectionError.collectAsState()
+    val uriHandler = LocalUriHandler.current
+    var tokenLinkError by remember { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(connection == null) }
     var address by remember(connection) { mutableStateOf(connection?.url.orEmpty().substringAfter("://")) }
     var https by remember(connection) { mutableStateOf(connection?.url?.startsWith("https://") ?: false) }
     var token by remember(connection) { mutableStateOf(connection?.token.orEmpty()) }
     val url = (if (https) "https://" else "http://") + address.trim().trimEnd('/')
     val valid = MobileTagRepository.validConnection(url, token.trim())
+    val tokenPageEnabled = MobileTagRepository.validConnection(url, "link")
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -129,6 +133,19 @@ internal fun MobileTagSettingsSection() {
                 value = token, onValueChange = { token = it }, label = { Text("모바일 편집 토큰") },
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
+            TextButton(
+                enabled = tokenPageEnabled,
+                onClick = {
+                    tokenLinkError = null
+                    try {
+                        uriHandler.openUri(url + "/mobile-tokens")
+                    } catch (_: Exception) {
+                        tokenLinkError = "브라우저를 열 수 없습니다. 서버 주소를 확인하세요."
+                    }
+                },
+            ) { Text("토큰 생성 및 관리") }
+            Text("MetaFill에 로그인하고 토큰을 복사한 뒤 이곳에 붙여넣으세요.", style = MaterialTheme.typography.bodySmall)
+            tokenLinkError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = valid, onClick = {
                     settings.setMobileTagConnection(url, token.trim())
