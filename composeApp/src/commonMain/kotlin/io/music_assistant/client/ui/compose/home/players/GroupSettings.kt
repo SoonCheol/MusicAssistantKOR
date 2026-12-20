@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -359,6 +360,13 @@ private fun GroupPlayerRow(
                     checked = item.isBound,
                     enabled = item.isManageable,
                     onCheckedChange = { item.onClick() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = MaterialTheme.colorScheme.primary,
+                        uncheckedColor = MaterialTheme.colorScheme.onSurface,
+                        checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledCheckedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        disabledUncheckedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    ),
                 )
             } ?: Checkbox(
                 modifier = Modifier.alpha(0f).clearAndSetSemantics {},
