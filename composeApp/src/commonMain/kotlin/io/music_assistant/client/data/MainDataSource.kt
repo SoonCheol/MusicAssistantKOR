@@ -75,6 +75,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -184,6 +185,8 @@ class MainDataSource(
 
     private val _serverPlayers = MutableStateFlow<DataState<List<Player>>>(DataState.Loading())
     private val _queueInfos = MutableStateFlow<List<QueueInfo>>(emptyList())
+    // Only the latest refresh for a player may fetch another page or publish its result.
+    private val queueRefreshTokens = MutableStateFlow<Map<String, Any>>(emptyMap())
 
     /**
      * What the signed-in user may do, from `auth/scopes` and the user's role. Write actions
@@ -965,6 +968,7 @@ class MainDataSource(
      */
     private fun clearAllData() {
         log.i { "Clearing all cached data" }
+        queueRefreshTokens.value = emptyMap()
         _serverPlayers.update { DataState.NoData() }
         _queueInfos.update { emptyList() }
         positionTracker.clear()
@@ -1708,13 +1712,27 @@ class MainDataSource(
         fullData: PlayerData,
         forcedQueueData: QueueInfo? = null,
     ) {
+        val queueInfo = forcedQueueData ?: fullData.queueInfo ?: return
+        val playerId = fullData.playerId
+        val token = Any()
+        queueRefreshTokens.update { it + (playerId to token) }
+        fun isLatest() = queueRefreshTokens.value[playerId] === token
+
         launch {
-            (forcedQueueData ?: fullData.queueInfo)?.let { queueInfo ->
-                // Paged so a huge queue never exceeds the server's per-message cap. A queue edited
-                // between two pages can duplicate or skip an item until the next queue event.
+            try {
+                // Coalesce closely spaced startup, reconnect and queue-change refreshes.
+                delay(100)
+                if (!isLatest()) return@launch
+                // Retain the existing full-list model so drag/reorder and system media
+                // consumers keep their absolute queue indices.
                 val queueTracks = Request.Queue.items(queueInfo.id)
-                    .fetchAllPages { apiClient.sendRequest(it).resultAs<List<ServerQueueItem>>() }
+                    .fetchAllPages { request ->
+                        if (!isLatest()) null
+                        else apiClient.sendRequest(request).resultAs<List<ServerQueueItem>>()
+                    }
+                    ?.takeIf { isLatest() }
                     ?.let { queueFactory.createTrackList(it) }
+                if (!isLatest()) return@launch
 
                 // Forward to local player repository so external consumers (Android Auto, CarPlay) see items
                 if (fullData.isLocal && queueTracks != null) {
@@ -1722,6 +1740,7 @@ class MainDataSource(
                 }
 
                 _playersData.update { currentState ->
+                    if (!isLatest()) return@update currentState
                     when (currentState) {
                         is DataState.Error,
                         is DataState.Loading,
@@ -1731,7 +1750,7 @@ class MainDataSource(
 
                         is DataState.Data -> DataState.Data(
                             currentState.data.map { playerData ->
-                                if (playerData.player.id == fullData.player.id) {
+                                if (playerData.player.id == playerId && playerData.queueId == queueInfo.id) {
                                     // `info` is owned by the combine() over
                                     // `_queueInfos`/`localData`; only swap in the
                                     // freshly loaded items here. Writing `info`
@@ -1759,6 +1778,8 @@ class MainDataSource(
                         )
                     }
                 }
+            } finally {
+                queueRefreshTokens.update { if (it[playerId] === token) it - playerId else it }
             }
         }
     }
