@@ -160,15 +160,20 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
 
     fun targetsFor(track: Track, available: MobileTagAvailability?): List<MobileTagTarget> {
         if (available == null || settings.mobileTagConnection.value != available.connection) return emptyList()
+        fun validPath(path: String) = path.isNotBlank() && !path.startsWith("/") &&
+            !path.startsWith("\\") && path.split('/').none { it == ".." } &&
+            path.substringAfterLast('.', "").lowercase() in available.extensions
+        // Browse/provider tracks already carry an exact provider-specific ID.
+        // The server must still verify this ID against MA and the actual file.
+        if (track.provider == available.providerInstance && validPath(track.itemId)) {
+            return listOf(MobileTagTarget(track.provider, track.itemId))
+        }
         val candidates = track.providerMappings.orEmpty().filter {
             it.providerDomain == "filesystem_local" &&
                 it.providerInstance == available.providerInstance
         }.mapNotNull { mapping ->
             val path = mapping.itemId
-            if (path.isBlank() || path.startsWith("/") || path.startsWith("\\") ||
-                path.split('/').any { it == ".." } ||
-                path.substringAfterLast('.', "").lowercase() !in available.extensions
-            ) null else MobileTagTarget(mapping.providerInstance, path)
+            if (validPath(path)) MobileTagTarget(mapping.providerInstance, path) else null
         }.distinct()
         // A folder/provider track already identifies the exact file.
         return candidates.firstOrNull {
@@ -185,7 +190,7 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
             MobileTagFile.serializer(),
             request(status.connection, "read", target.body()),
         )
-        check(file.libraryUri.startsWith("library://track/")) { "MA 라이브러리 곡을 확인할 수 없습니다." }
+        check(file.libraryUri.isEmpty() || file.libraryUri.startsWith("library://track/")) { "MA 라이브러리 곡을 확인할 수 없습니다." }
         if (track.provider == "library") {
             check(track.uri == file.libraryUri) { "MA 라이브러리 곡이 일치하지 않습니다." }
         }

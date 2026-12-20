@@ -55,7 +55,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import io.music_assistant.client.api.Request
 import io.music_assistant.client.data.model.client.items.Track
+import io.music_assistant.client.data.repository.MediaItemRepository
 import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.data.repository.MobileTagSession
 import io.music_assistant.client.data.repository.MobileTagTarget
@@ -192,7 +194,9 @@ internal fun MobileTagSettingsSection() {
 internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
     val repository = koinInject<MobileTagRepository>()
     val availability by repository.availability.collectAsState()
-    val targets = repository.targetsFor(track, availability)
+    val mediaRepository = koinInject<MediaItemRepository>()
+    var resolvedTrack by remember(track) { mutableStateOf(track) }
+    val targets = repository.targetsFor(resolvedTrack, availability)
     var chosenTarget by remember(track) { mutableStateOf<MobileTagTarget?>(null) }
     var session by remember(track) { mutableStateOf<MobileTagSession?>(null) }
     var loading by remember(track) { mutableStateOf(true) }
@@ -204,12 +208,23 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
     suspend fun load() {
         loading = true
         try {
-            if (targets.size > 1 && chosenTarget == null) {
+            var currentTargets = repository.targetsFor(resolvedTrack, availability)
+            if (currentTargets.isEmpty() && availability != null) {
+                val detail = track.uri?.let {
+                    mediaRepository.fetchMediaItem(Request.Library.itemByUri(it)).getOrNull() as? Track
+                }
+                if (detail != null && (track.provider != "library" ||
+                        (detail.provider == "library" && detail.uri == track.uri))) {
+                    resolvedTrack = detail
+                    currentTargets = repository.targetsFor(detail, availability)
+                }
+            }
+            if (currentTargets.size > 1 && chosenTarget == null) {
                 session = null
                 message = "편집할 원본 파일을 선택하세요."
                 return
             }
-            session = repository.open(track, chosenTarget)
+            session = repository.open(resolvedTrack, chosenTarget)
             needsReload = false
             retryRefresh = false
             message = null
@@ -279,10 +294,10 @@ internal fun MobileTagSheet(track: Track, onDismiss: () -> Unit) {
                                             "skipped" -> "원본 변경 없음"
                                             else -> "원본 저장 결과를 다시 확인하세요"
                                         }
-                                        message = fileText + if (result.maStatus == "refreshed") {
-                                            " · MA 갱신 요청 완료"
-                                        } else {
-                                            " · MA 갱신 미완료"
+                                        message = fileText + when (result.maStatus) {
+                                            "refreshed" -> " · MA 갱신 요청 완료"
+                                            "not_in_library" -> " · MA 라이브러리 미등록"
+                                            else -> " · MA 갱신 미완료"
                                         }
                                         result.message?.takeIf { it.isNotBlank() }?.let { message += "\n" + it }
                                         result.maMessage?.takeIf { it.isNotBlank() }?.let { message += "\n" + it }
