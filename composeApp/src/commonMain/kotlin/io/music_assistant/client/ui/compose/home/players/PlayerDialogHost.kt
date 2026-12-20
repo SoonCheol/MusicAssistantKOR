@@ -46,6 +46,7 @@ fun PlayerDialogHost(
     providerViewModel: ProviderViewModel,
     playlistActions: PlaylistActions?,
     onNavigateToItem: (AppMediaItem) -> Unit,
+    onRequestChange: (PlayerDialogRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
     request ?: return
@@ -67,8 +68,12 @@ fun PlayerDialogHost(
         )
 
         is PlayerDialogRequest.Lyrics -> if (pageSplitOrNull(lyricsOpen = true) == null) {
-            ResolvedLyrics(player, homeScreenViewModel, request, onDismiss) { lyrics, livePositionFlow, kind ->
-                LyricsSheet(lyrics, livePositionFlow, onDismiss, kind)
+            ResolvedLyrics(player, homeScreenViewModel, request, onDismiss) { lyrics, livePositionFlow, kind, itemId ->
+                LyricsSheet(
+                    lyrics, livePositionFlow, onDismiss, kind,
+                    pinned = request.pinned,
+                    onPinnedChange = { onRequestChange(request.copy(itemId = itemId ?: request.itemId, pinned = it)) },
+                )
             }
         }
 
@@ -147,11 +152,16 @@ fun LyricsPage(
     players: List<PlayerData>,
     homeScreenViewModel: HomeScreenViewModel,
     onDismiss: () -> Unit,
+    onRequestChange: (PlayerDialogRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val player = players.byId(request.playerId) ?: return
-    ResolvedLyrics(player, homeScreenViewModel, request, onDismiss) { lyrics, livePositionFlow, kind ->
-        LyricsPanel(lyrics, livePositionFlow, onDismiss, kind, modifier, closeIcon = Icons.Default.Close)
+    ResolvedLyrics(player, homeScreenViewModel, request, onDismiss) { lyrics, livePositionFlow, kind, itemId ->
+        LyricsPanel(
+            lyrics, livePositionFlow, onDismiss, kind, modifier, closeIcon = Icons.Default.Close,
+            pinned = request.pinned,
+            onPinnedChange = { onRequestChange(request.copy(itemId = itemId ?: request.itemId, pinned = it)) },
+        )
     }
 }
 
@@ -159,9 +169,9 @@ fun LyricsPage(
 private fun ResolvedLyrics(
     player: PlayerData,
     homeScreenViewModel: HomeScreenViewModel,
-    request: PlayerDialogRequest,
+    request: PlayerDialogRequest.Lyrics,
     onDismiss: () -> Unit,
-    content: @Composable (Lyrics, Flow<Double>?, LyricsSheetKind) -> Unit,
+    content: @Composable (Lyrics?, Flow<Double>?, LyricsSheetKind, String?) -> Unit,
 ) {
     val item = player.queueInfo?.currentItem?.track
     val lyrics = when (item) {
@@ -170,7 +180,8 @@ private fun ResolvedLyrics(
             .collectAsStateWithLifecycle().value.dataOrNull
 
         else -> null
-    } ?: return DismissEffect(request, onDismiss)
+    }
+    if (lyrics == null && !request.pinned) return DismissEffect(request, onDismiss)
     val queueId = player.queueId
     val livePositionFlow = remember(queueId) {
         queueId?.let { homeScreenViewModel.observePosition(it) }
@@ -179,5 +190,6 @@ private fun ResolvedLyrics(
         lyrics,
         livePositionFlow,
         if (item is PodcastEpisode) LyricsSheetKind.TRANSCRIPT else LyricsSheetKind.LYRICS,
+        item?.itemId,
     )
 }

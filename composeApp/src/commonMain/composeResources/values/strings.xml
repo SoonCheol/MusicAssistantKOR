@@ -590,4 +590,8 @@
   <string name="kor_rec_forgotten_artists">Forgotten Artists</string>
   <string name="kor_rec_most_played_tracks">Most Played Tracks</string>
   <string name="kor_rec_never_played_tracks">Never / Rarely Played</string>
+  <string name="cd_lyrics_pin">Pin lyrics</string>
+  <string name="cd_lyrics_unpin">Unpin lyrics</string>
+  <string name="lyrics_none">No lyrics available</string>
+  <string name="transcript_none">No transcript available</string>
 </resources>

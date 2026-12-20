@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +68,10 @@ import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.cd_keep_screen_on_disable
 import musicassistantclient.composeapp.generated.resources.cd_keep_screen_on_enable
 import musicassistantclient.composeapp.generated.resources.cd_lyrics_close
+import musicassistantclient.composeapp.generated.resources.cd_lyrics_pin
+import musicassistantclient.composeapp.generated.resources.cd_lyrics_unpin
+import musicassistantclient.composeapp.generated.resources.lyrics_none
+import musicassistantclient.composeapp.generated.resources.transcript_none
 import musicassistantclient.composeapp.generated.resources.cd_lyrics_offset_decrease
 import musicassistantclient.composeapp.generated.resources.cd_lyrics_offset_increase
 import musicassistantclient.composeapp.generated.resources.cd_transcript_close
@@ -90,10 +97,12 @@ enum class LyricsSheetKind { LYRICS, TRANSCRIPT }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsSheet(
-    lyrics: Lyrics,
+    lyrics: Lyrics?,
     livePositionFlow: Flow<Double>?,
     onDismiss: () -> Unit,
     kind: LyricsSheetKind = LyricsSheetKind.LYRICS,
+    pinned: Boolean = false,
+    onPinnedChange: ((Boolean) -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -109,6 +118,8 @@ fun LyricsSheet(
             livePositionFlow = livePositionFlow,
             onDismiss = onDismiss,
             kind = kind,
+            pinned = pinned,
+            onPinnedChange = onPinnedChange,
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(LYRICS_BOTTOM_SHEET_HEIGHT)
@@ -121,13 +132,15 @@ fun LyricsSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsPanel(
-    lyrics: Lyrics,
+    lyrics: Lyrics?,
     livePositionFlow: Flow<Double>?,
     onDismiss: () -> Unit,
     kind: LyricsSheetKind,
     modifier: Modifier = Modifier,
     // A sheet closes downwards; beside the player the arrow would look like collapsing the player.
     closeIcon: ImageVector = Icons.Default.ExpandMore,
+    pinned: Boolean = false,
+    onPinnedChange: ((Boolean) -> Unit)? = null,
 ) {
     var offsetMs by remember(lyrics) { mutableStateOf(0) }
     var keepScreenOn by remember { mutableStateOf(false) }
@@ -186,6 +199,19 @@ fun LyricsPanel(
                         )
                     }
                 }
+                onPinnedChange?.let { onChange ->
+                    IconToggleButton(
+                        checked = pinned,
+                        onCheckedChange = onChange,
+                    ) {
+                        Icon(
+                            if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = stringResource(
+                                if (pinned) Res.string.cd_lyrics_unpin else Res.string.cd_lyrics_pin,
+                            ),
+                        )
+                    }
+                }
                 IconToggleButton(
                     checked = keepScreenOn,
                     onCheckedChange = {
@@ -241,27 +267,41 @@ fun LyricsPanel(
                     enabled = lyricsFontSizeSp < 32,
                 ) { Text("A+", style = MaterialTheme.typography.titleMedium) }
             }
-            when (lyrics) {
-                is Lyrics.Plain -> PlainLyrics(
-                    text = lyrics.text,
-                    fontSizeSp = lyricsFontSizeSp,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+            key(lyrics) {
+                when (lyrics) {
+                    null -> Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (kind == LyricsSheetKind.TRANSCRIPT) Res.string.transcript_none else Res.string.lyrics_none,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface.inactive(),
+                        )
+                    }
 
-                // Without a position every synced line would render dimmed, so show plain lines.
-                is Lyrics.Synced if livePositionFlow == null -> PlainLyrics(
-                    text = lyrics.lines.joinToString("\n") { it.text },
-                    fontSizeSp = lyricsFontSizeSp,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                    is Lyrics.Plain -> PlainLyrics(
+                        text = lyrics.text,
+                        fontSizeSp = lyricsFontSizeSp,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
 
-                is Lyrics.Synced -> SyncedLyrics(
-                    lines = lyrics.lines,
-                    livePositionFlow = livePositionFlow,
-                    offsetMs = offsetMs,
-                    fontSizeSp = lyricsFontSizeSp,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                    // Without a position every synced line would render dimmed, so show plain lines.
+                    is Lyrics.Synced if livePositionFlow == null -> PlainLyrics(
+                        text = lyrics.lines.joinToString("\n") { it.text },
+                        fontSizeSp = lyricsFontSizeSp,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+
+                    is Lyrics.Synced -> SyncedLyrics(
+                        lines = lyrics.lines,
+                        livePositionFlow = livePositionFlow,
+                        offsetMs = offsetMs,
+                        fontSizeSp = lyricsFontSizeSp,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                }
             }
         }
         ToastHost(toastState = toastState)
