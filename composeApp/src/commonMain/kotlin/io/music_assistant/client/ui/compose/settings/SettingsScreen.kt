@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -194,7 +195,7 @@ private fun parseDirectAddress(address: String, tls: Boolean): DirectAddress {
 private fun formatDirectAddress(host: String, port: String, basePath: String): String =
     host + ":" + port + ConnectionInfo.normalizeBasePath(basePath)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
     val themeViewModel = koinViewModel<ThemeViewModel>()
@@ -253,12 +254,15 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
             )
         },
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .background(color = MaterialTheme.colorScheme.background)
                 .fillMaxSize(),
         ) {
-            Column(
+            // Keep KOR settings inline, but give server and playback/interface settings
+            // separate columns when the available window can comfortably fit both.
+            FlowRow(
+                maxItemsInEachRow = if (maxWidth >= 720.dp) 2 else 1,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp)
@@ -267,239 +271,250 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                     // Settings sits outside AdaptiveNavigationBarLayout, so nothing else reserves
                     // the system nav bar; padding the scroll content keeps the last item reachable.
                     .windowInsetsPadding(WindowInsets.navigationBars),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                AppVersionSection(viewModel.appVersion)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    AppVersionSection(viewModel.appVersion)
 
-                var address by rememberSaveable(savedConnectionInfo?.webUrl) {
-                    mutableStateOf(savedConnectionInfo?.let { formatDirectAddress(it.host, it.port.toString(), it.basePath) }.orEmpty())
-                }
-                var isTls by rememberSaveable(savedConnectionInfo?.webUrl) { mutableStateOf(savedConnectionInfo?.isTls ?: false) }
-                var editingMa by rememberSaveable { mutableStateOf(false) }
-                val parsedAddress = parseDirectAddress(address, isTls)
-                val ipAddress = parsedAddress.host
-                val port = parsedAddress.port
-                val basePath = parsedAddress.basePath
-                val changeAddress: (String) -> Unit = { value ->
-                    val trimmed = value.trimStart()
-                    when {
-                        trimmed.startsWith("https://", ignoreCase = true) -> {
-                            isTls = true
-                            address = trimmed.substring(8)
-                        }
-                        trimmed.startsWith("http://", ignoreCase = true) -> {
-                            isTls = false
-                            address = trimmed.substring(7)
-                        }
-                        else -> address = value
+                    var address by rememberSaveable(savedConnectionInfo?.webUrl) {
+                        mutableStateOf(savedConnectionInfo?.let { formatDirectAddress(it.host, it.port.toString(), it.basePath) }.orEmpty())
                     }
-                }
+                    var isTls by rememberSaveable(savedConnectionInfo?.webUrl) { mutableStateOf(savedConnectionInfo?.isTls ?: false) }
+                    var editingMa by rememberSaveable { mutableStateOf(false) }
+                    val parsedAddress = parseDirectAddress(address, isTls)
+                    val ipAddress = parsedAddress.host
+                    val port = parsedAddress.port
+                    val basePath = parsedAddress.basePath
+                    val changeAddress: (String) -> Unit = { value ->
+                        val trimmed = value.trimStart()
+                        when {
+                            trimmed.startsWith("https://", ignoreCase = true) -> {
+                                isTls = true
+                                address = trimmed.substring(8)
+                            }
+                            trimmed.startsWith("http://", ignoreCase = true) -> {
+                                isTls = false
+                                address = trimmed.substring(7)
+                            }
+                            else -> address = value
+                        }
+                    }
 
-                // Track if we've already attempted auto-reconnect
-                // Sticky for the screen's lifetime: once the iOS permission is determined,
-                // retries no longer wait on the prompt, so suppressing repeats is intended.
-                var autoReconnectAttempted by rememberSaveable { mutableStateOf(false) }
+                    // Track if we've already attempted auto-reconnect
+                    // Sticky for the screen's lifetime: once the iOS permission is determined,
+                    // retries no longer wait on the prompt, so suppressing repeats is intended.
+                    var autoReconnectAttempted by rememberSaveable { mutableStateOf(false) }
 
-                // Auto-reconnect on error ONLY if user hasn't changed the connection info
-                // This prevents auto-reconnect to old server when user is trying to connect to new server
-                // Does NOT auto-reconnect when user is using WebRTC (different failure mode)
-                val preferredMethod by viewModel.preferredConnectionMethod.collectAsStateWithLifecycle()
-                LaunchedEffect(sessionState) {
-                    val errorState = sessionState as? SessionState.Disconnected.Error
-                    val connInfo = savedConnectionInfo
-                    if (errorState != null &&
-                        !autoReconnectAttempted && !editingMa &&
-                        preferredMethod != "webrtc"
-                    ) {
-                        if (connInfo != null) {
-                            // Only auto-reconnect if text fields match saved connection info
-                            // (i.e., user hasn't changed anything)
-                            val userChangedConnectionInfo =
-                                ipAddress != connInfo.host ||
-                                        port != connInfo.port.toString() ||
-                                        isTls != connInfo.isTls ||
-                                        basePath != connInfo.basePath
+                    // Auto-reconnect on error ONLY if user hasn't changed the connection info
+                    // This prevents auto-reconnect to old server when user is trying to connect to new server
+                    // Does NOT auto-reconnect when user is using WebRTC (different failure mode)
+                    val preferredMethod by viewModel.preferredConnectionMethod.collectAsStateWithLifecycle()
+                    LaunchedEffect(sessionState) {
+                        val errorState = sessionState as? SessionState.Disconnected.Error
+                        val connInfo = savedConnectionInfo
+                        if (errorState != null &&
+                            !autoReconnectAttempted && !editingMa &&
+                            preferredMethod != "webrtc"
+                        ) {
+                            if (connInfo != null) {
+                                // Only auto-reconnect if text fields match saved connection info
+                                // (i.e., user hasn't changed anything)
+                                val userChangedConnectionInfo =
+                                    ipAddress != connInfo.host ||
+                                            port != connInfo.port.toString() ||
+                                            isTls != connInfo.isTls ||
+                                            basePath != connInfo.basePath
 
-                            if (!userChangedConnectionInfo) {
-                                // User is trying to reconnect to same server - auto-retry
+                                if (!userChangedConnectionInfo) {
+                                    // User is trying to reconnect to same server - auto-retry
+                                    autoReconnectAttempted = true
+                                    viewModel.attemptConnection(
+                                        connInfo.host,
+                                        connInfo.port.toString(),
+                                        connInfo.isTls,
+                                        connInfo.basePath,
+                                    )
+                                }
+                                // If user changed connection info, don't auto-retry - let them manually retry
+                            } else if (errorState.reason?.let(viewModel::isLikelyLocalNetworkBlocked) == true) {
+                                // Fresh install (no saved connection): retry once — the first
+                                // attempt is consumed by the platform permission prompt.
                                 autoReconnectAttempted = true
-                                viewModel.attemptConnection(
-                                    connInfo.host,
-                                    connInfo.port.toString(),
-                                    connInfo.isTls,
-                                    connInfo.basePath,
+                                viewModel.attemptConnection(ipAddress, port, isTls, basePath)
+                            }
+                        }
+                    }
+
+                    if (!isAuthenticated) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            OutlinedButton(onClick = exitApp) { Text(stringResource(Res.string.settings_exit_app)) }
+                        }
+                    }
+
+                    val connectAttemptInFlight by viewModel.connectAttemptInFlight
+                        .collectAsStateWithLifecycle()
+
+                    if (sessionState is SessionState.Disconnected) {
+                        AboutSection()
+                        LocalNetworkOnboardingCard(
+                            resources = viewModel.localNetworkOnboardingResources,
+                            visible = connectionHistory.isEmpty() && !localNetworkOnboardingShown,
+                            onGotIt = viewModel::dismissLocalNetworkOnboarding,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle("서버 설정")
+                        val connected = sessionState as? SessionState.Connected
+                        when (sessionState) {
+                            is SessionState.Disconnected -> Unit
+                            SessionState.Connecting, is SessionState.Reconnecting -> {
+                                ConnectingSection(
+                                    ipAddress = ipAddress,
+                                    port = port,
+                                    preferredMethod = preferredMethod,
+                                    onCancel = { viewModel.disconnect() },
                                 )
                             }
-                            // If user changed connection info, don't auto-retry - let them manually retry
-                        } else if (errorState.reason?.let(viewModel::isLikelyLocalNetworkBlocked) == true) {
-                            // Fresh install (no saved connection): retry once — the first
-                            // attempt is consumed by the platform permission prompt.
-                            autoReconnectAttempted = true
-                            viewModel.attemptConnection(ipAddress, port, isTls, basePath)
-                        }
-                    }
-                }
-
-                if (!isAuthenticated) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        OutlinedButton(onClick = exitApp) { Text(stringResource(Res.string.settings_exit_app)) }
-                    }
-                }
-
-                val connectAttemptInFlight by viewModel.connectAttemptInFlight
-                    .collectAsStateWithLifecycle()
-
-                if (sessionState is SessionState.Disconnected) {
-                    AboutSection()
-                    LocalNetworkOnboardingCard(
-                        resources = viewModel.localNetworkOnboardingResources,
-                        visible = connectionHistory.isEmpty() && !localNetworkOnboardingShown,
-                        onGotIt = viewModel::dismissLocalNetworkOnboarding,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("서버 설정")
-                    val connected = sessionState as? SessionState.Connected
-                    when (sessionState) {
-                        is SessionState.Disconnected -> Unit
-                        SessionState.Connecting, is SessionState.Reconnecting -> {
-                            ConnectingSection(
-                                ipAddress = ipAddress,
-                                port = port,
-                                preferredMethod = preferredMethod,
-                                onCancel = { viewModel.disconnect() },
-                            )
-                        }
-                        is SessionState.Connected -> {
-                            if (connected != null) {
-                                SectionCard {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Music Assistant", style = MaterialTheme.typography.titleMedium)
-                                            Text(if (isAuthenticated) "연결됨" else "로그인 필요", style = MaterialTheme.typography.bodySmall)
-                                            val connectedAddress = (connected as? SessionState.Connected.Direct)?.connectionInfo?.webUrl
-                                            Text(
-                                                connectedAddress ?: stringResource(Res.string.settings_connected_webrtc),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        TextButton(onClick = { editingMa = !editingMa }) {
-                                            Text(if (editingMa) "닫기" else "수정")
+                            is SessionState.Connected -> {
+                                if (connected != null) {
+                                    SectionCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Music Assistant", style = MaterialTheme.typography.titleMedium)
+                                                Text(if (isAuthenticated) "연결됨" else "로그인 필요", style = MaterialTheme.typography.bodySmall)
+                                                val connectedAddress = (connected as? SessionState.Connected.Direct)?.connectionInfo?.webUrl
+                                                Text(
+                                                    connectedAddress ?: stringResource(Res.string.settings_connected_webrtc),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            TextButton(onClick = { editingMa = !editingMa }) {
+                                                Text(if (editingMa) "닫기" else "수정")
+                                            }
                                         }
                                     }
-                                }
-                                if (editingMa || !isAuthenticated) {
-                                    ServerInfoSection(
-                                        connectionInfo = savedConnectionInfo,
-                                        serverInfo = connected.serverInfo,
-                                        isWebRTC = connected is SessionState.Connected.WebRTC,
-                                        onDisconnect = { viewModel.disconnect() },
-                                    )
-                                    LoginSection(connected.user)
+                                    if (editingMa || !isAuthenticated) {
+                                        ServerInfoSection(
+                                            connectionInfo = savedConnectionInfo,
+                                            serverInfo = connected.serverInfo,
+                                            isWebRTC = connected is SessionState.Connected.WebRTC,
+                                            onDisconnect = { viewModel.disconnect() },
+                                        )
+                                        LoginSection(connected.user)
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (sessionState is SessionState.Disconnected || (connected != null && editingMa)) {
-                        ConnectionMethodTabs(
-                            viewModel = viewModel,
-                            address = address,
-                            ipAddress = ipAddress,
-                            port = port,
-                            isTls = isTls,
-                            onAddressChange = changeAddress,
-                            onTlsChange = { isTls = it },
-                            basePath = basePath,
-                            onDirectConnect = {
-                                editingMa = false
-                                viewModel.attemptConnection(ipAddress, port, isTls, basePath, replaceExisting = connected != null)
-                            },
-                            onWebRtcConnect = { remoteId ->
-                                editingMa = false
-                                viewModel.attemptWebRTCConnection(remoteId, replaceExisting = connected != null)
-                            },
-                            directConnectEnabled = ipAddress.isValidHost() && port.isIpPort() &&
-                                basePath.isValidBasePath() && !connectAttemptInFlight,
-                            sessionState = sessionState,
-                            connectionHistory = connectionHistory,
-                            localNetworkBlocked = localNetworkBlocked,
-                            probeGranted = probeGranted,
-                        )
-                    }
-                    SectionCard { MobileTagSettingsSection() }
-                }
-
-                if (isAuthenticated) {
-                    SendspinSettingsSection(
-                        enabled = sendspinEnabled,
-                        settings = sendspinDraft,
-                        isSavable = isSendspinSavable,
-                        isResettable = isSendspinResettable,
-                        isConfirmationPending = isSendspinConfirmationPending,
-                        onEnabledChange = sendspinViewModel::setEnabled,
-                        onSettingsChange = sendspinViewModel::update,
-                        onSave = sendspinViewModel::save,
-                        onReset = sendspinViewModel::reset,
-                        onConfirm = sendspinViewModel::confirm,
-                        onDismiss = sendspinViewModel::dismiss,
-                    )
-                    if (sendspinEnabled) CarSection()
-                }
-
-                AccentColorSection(
-                    current = accent.value,
-                    darkTheme = theme.value.isDark(),
-                    onChange = themeViewModel::setAccentColor,
-                )
-
-                RecommendationDisplaySection(viewModel)
-                val turntableEnabled by viewModel.turntableEnabled.collectAsStateWithLifecycle()
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("턴테이블 재생 화면", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "LP 회전 및 톤암 애니메이션 (끄면 기존 앨범 화면)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (sessionState is SessionState.Disconnected || (connected != null && editingMa)) {
+                            ConnectionMethodTabs(
+                                viewModel = viewModel,
+                                address = address,
+                                ipAddress = ipAddress,
+                                port = port,
+                                isTls = isTls,
+                                onAddressChange = changeAddress,
+                                onTlsChange = { isTls = it },
+                                basePath = basePath,
+                                onDirectConnect = {
+                                    editingMa = false
+                                    viewModel.attemptConnection(ipAddress, port, isTls, basePath, replaceExisting = connected != null)
+                                },
+                                onWebRtcConnect = { remoteId ->
+                                    editingMa = false
+                                    viewModel.attemptWebRTCConnection(remoteId, replaceExisting = connected != null)
+                                },
+                                directConnectEnabled = ipAddress.isValidHost() && port.isIpPort() &&
+                                    basePath.isValidBasePath() && !connectAttemptInFlight,
+                                sessionState = sessionState,
+                                connectionHistory = connectionHistory,
+                                localNetworkBlocked = localNetworkBlocked,
+                                probeGranted = probeGranted,
                             )
                         }
-                        Switch(
-                            checked = turntableEnabled,
-                            onCheckedChange = viewModel::setTurntableEnabled,
-                        )
+                        SectionCard { MobileTagSettingsSection() }
                     }
                 }
 
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (isAuthenticated) {
+                        SendspinSettingsSection(
+                            enabled = sendspinEnabled,
+                            settings = sendspinDraft,
+                            isSavable = isSendspinSavable,
+                            isResettable = isSendspinResettable,
+                            isConfirmationPending = isSendspinConfirmationPending,
+                            onEnabledChange = sendspinViewModel::setEnabled,
+                            onSettingsChange = sendspinViewModel::update,
+                            onSave = sendspinViewModel::save,
+                            onReset = sendspinViewModel::reset,
+                            onConfirm = sendspinViewModel::confirm,
+                            onDismiss = sendspinViewModel::dismiss,
+                        )
+                        if (sendspinEnabled) CarSection()
+                    }
 
-                // Misc settings - always visible
-                val shareLogsTitle = stringResource(Res.string.settings_share_logs)
-                val shareCrashLogsTitle = stringResource(Res.string.settings_share_crash_logs)
-                val allowLandscape by viewModel.allowLandscapeOnAllDevices
-                    .collectAsStateWithLifecycle()
-                MiscSection(
-                    allowLandscape = allowLandscape,
-                    onAllowLandscapeChange = { viewModel.setAllowLandscapeOnAllDevices(it) },
-                    onShareLogs = { viewModel.shareLogs(shareLogsTitle) },
-                    hasCrashLog = hasCrashLog,
-                    isPreparingShare = isPreparingShare,
-                    onShareCrashLog = { viewModel.shareCrashLog(shareCrashLogsTitle) },
-                    onDeleteCrashLog = { viewModel.deleteCrashLog() },
-                )
+                    AccentColorSection(
+                        current = accent.value,
+                        darkTheme = theme.value.isDark(),
+                        onChange = themeViewModel::setAccentColor,
+                    )
 
-                Spacer(modifier = Modifier.size(16.dp))
+                    RecommendationDisplaySection(viewModel)
+                    val turntableEnabled by viewModel.turntableEnabled.collectAsStateWithLifecycle()
+                    SectionCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("턴테이블 재생 화면", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "LP 회전 및 톤암 애니메이션 (끄면 기존 앨범 화면)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = turntableEnabled,
+                                onCheckedChange = viewModel::setTurntableEnabled,
+                            )
+                        }
+                    }
+
+
+                    // Misc settings - always visible
+                    val shareLogsTitle = stringResource(Res.string.settings_share_logs)
+                    val shareCrashLogsTitle = stringResource(Res.string.settings_share_crash_logs)
+                    val allowLandscape by viewModel.allowLandscapeOnAllDevices
+                        .collectAsStateWithLifecycle()
+                    MiscSection(
+                        allowLandscape = allowLandscape,
+                        onAllowLandscapeChange = { viewModel.setAllowLandscapeOnAllDevices(it) },
+                        onShareLogs = { viewModel.shareLogs(shareLogsTitle) },
+                        hasCrashLog = hasCrashLog,
+                        isPreparingShare = isPreparingShare,
+                        onShareCrashLog = { viewModel.shareCrashLog(shareCrashLogsTitle) },
+                        onDeleteCrashLog = { viewModel.deleteCrashLog() },
+                    )
+
+                    Spacer(modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
