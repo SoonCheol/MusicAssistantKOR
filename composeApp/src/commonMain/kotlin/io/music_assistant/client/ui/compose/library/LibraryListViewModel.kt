@@ -24,6 +24,7 @@ import io.music_assistant.client.data.repository.LibrarySortMenu
 import io.music_assistant.client.data.repository.LibrarySortRepository
 import io.music_assistant.client.data.repository.MediaItemChange
 import io.music_assistant.client.data.repository.MediaItemRepository
+import io.music_assistant.client.data.repository.MobileTagRepository
 import io.music_assistant.client.data.repository.ProviderRepository
 import io.music_assistant.client.data.repository.favoriteAfter
 import io.music_assistant.client.settings.SeriesGrouping
@@ -32,7 +33,10 @@ import io.music_assistant.client.ui.Timings
 import io.music_assistant.client.ui.compose.common.DataState
 import io.music_assistant.client.ui.compose.common.SelectOption
 import io.music_assistant.client.ui.compose.common.mapData
+import io.music_assistant.client.utils.HasConnectionData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,8 +61,15 @@ class LibraryListViewModel(
     private val playDispatcher: PlayDispatcher,
     private val librarySortRepository: LibrarySortRepository,
     providerRepository: ProviderRepository,
+    private val mobileTagRepository: MobileTagRepository? = null,
 ) : ViewModel() {
     private val searchTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var albumFirstJob: Job? = null
+    private var albumMoreJob: Job? = null
+    private var albumGeneration = 0L
+    private var albumCountIndex: Map<String, Int>? = null
+    private var albumLoadedMinimum = 0
+    private var albumLoadedServerId: String? = null
 
     // This VM is recreated on every tab re-enter, so the persisted sort is what makes the
     // choice survive leaving the screen. Null is the list default of the server.
@@ -69,6 +80,7 @@ class LibraryListViewModel(
             dataState = DataState.Loading(),
             mediaType = mediaType,
             seriesGrouping = settingsRepository.getSeriesGrouping(),
+            minimumAlbumTracks = if (mediaType == MediaType.ALBUM) settingsRepository.minimumAlbumTracks.value else 0,
         ),
     )
     val state = _state.asStateFlow()
@@ -119,6 +131,17 @@ class LibraryListViewModel(
             settingsRepository.libraryFilters(mediaType).collect { filters ->
                 _state.update { it.copy(filters = filters) }
                 searchTrigger.tryEmit(Unit)
+            }
+        }
+
+        if (mediaType == MediaType.ALBUM) {
+            viewModelScope.launch {
+                settingsRepository.minimumAlbumTracks.collect { value ->
+                    if (_state.value.minimumAlbumTracks != value) {
+                        _state.update { it.copy(minimumAlbumTracks = value) }
+                        searchTrigger.tryEmit(Unit)
+                    }
+                }
             }
         }
 
@@ -264,6 +287,10 @@ class LibraryListViewModel(
     }
 
     fun loadMore() {
+        if (mediaType == MediaType.ALBUM) {
+            loadMoreAlbums()
+            return
+        }
         val currentState = _state.value
 
         // Don't load if already loading, no more data, or not in Data state
@@ -318,6 +345,7 @@ class LibraryListViewModel(
         searchQuery: String?,
         filters: LibraryFilters,
         seriesGrouping: SeriesGrouping,
+        albumLimit: Int = PAGE_SIZE,
     ): Request {
         val favorite = filters.favorite.takeIf { it }
         val providers = filters.providers.takeIf { it.isNotEmpty() }
@@ -335,7 +363,7 @@ class LibraryListViewModel(
             )
 
             MediaType.ALBUM -> Request.Album.listLibrary(
-                limit = PAGE_SIZE,
+                limit = albumLimit,
                 offset = offset,
                 search = searchQuery,
                 sort = sort,
@@ -462,6 +490,10 @@ class LibraryListViewModel(
     private fun State.serverSearchQuery(): String? = searchQuery.takeIf { it.isNotBlank() }
 
     private fun loadFirstPage() {
+        if (mediaType == MediaType.ALBUM) {
+            loadFirstAlbums()
+            return
+        }
         viewModelScope.launch {
             val searchQuery = state.value.serverSearchQuery()
             updateState(DataState.Loading())
@@ -494,6 +526,98 @@ class LibraryListViewModel(
                 Logger.e("Error loading $mediaType:", result.exceptionOrNull())
                 updateState(DataState.Error())
             }
+        }
+    }
+
+    private data class AlbumPage(val items: List<AppMediaItem>, val offset: Int, val hasMore: Boolean)
+
+    private fun currentServerId() = (apiClient.sessionState.value as? HasConnectionData)?.serverInfo?.serverId
+
+    private fun loadFirstAlbums() {
+        val generation = ++albumGeneration
+        albumFirstJob?.cancel()
+        albumMoreJob?.cancel()
+        _state.update { it.copy(dataState = DataState.Loading(), offset = 0, hasMore = true, isLoadingMore = false) }
+        albumFirstJob = viewModelScope.launch {
+            try {
+                val initial = _state.value
+                val serverId = currentServerId()
+                val minimum = initial.minimumAlbumTracks
+                val counts = if (minimum > 0) {
+                    try {
+                        checkNotNull(mobileTagRepository).albumCounts(checkNotNull(serverId))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _toasts.emit("앨범 곡 수를 불러올 수 없어 전체 앨범을 표시합니다. MetaFill 연결을 확인하세요.")
+                        null
+                    }
+                } else null
+                val sortMenu = librarySortRepository.menu(MediaType.ALBUM)
+                val sortOption = sortMenu.resolve(chosenSort)
+                val listing = initial.copy(sortMenu = sortMenu, sortOption = sortOption)
+                val page = fetchAlbumPage(listing, 0, counts)
+                if (generation != albumGeneration || currentServerId() != serverId) return@launch
+                albumLoadedMinimum = minimum
+                albumLoadedServerId = serverId
+                albumCountIndex = counts
+                _state.update { it.copy(sortMenu = sortMenu, sortOption = sortOption) }
+                updateStateWithData(page.items, page.offset, page.hasMore)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == albumGeneration) {
+                    Logger.e("Error loading albums:", e)
+                    updateState(DataState.Error())
+                }
+            }
+        }
+    }
+
+    private fun loadMoreAlbums() {
+        val initial = _state.value
+        val existing = initial.dataState as? DataState.Data ?: return
+        if (initial.isLoadingMore || !initial.hasMore || initial.minimumAlbumTracks != albumLoadedMinimum ||
+            currentServerId() != albumLoadedServerId) return
+        val generation = albumGeneration
+        val counts = albumCountIndex
+        _state.update { it.copy(isLoadingMore = true) }
+        albumMoreJob = viewModelScope.launch {
+            try {
+                val page = fetchAlbumPage(initial, initial.offset, counts)
+                if (generation != albumGeneration || currentServerId() != albumLoadedServerId) return@launch
+                updateStateWithData(existing.data + page.items, page.offset, page.hasMore)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == albumGeneration) {
+                    Logger.e("Error loading more albums:", e)
+                    _state.update { it.copy(isLoadingMore = false, hasMore = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchAlbumPage(
+        state: State,
+        startOffset: Int,
+        counts: Map<String, Int>?,
+    ): AlbumPage {
+        val limit = if (counts == null) PAGE_SIZE else 200
+        var offset = startOffset
+        // Advance using the raw server page, even when all its items are hidden.
+        while (true) {
+            val raw = mediaItemRepository.fetchMediaItems(getRequest(
+                MediaType.ALBUM, offset, state.sortMenu?.sortFor(state.sortOption),
+                state.serverSearchQuery(), state.filters, state.seriesGrouping, albumLimit = limit,
+            )).getOrThrow()
+            val visible = raw.filter { item ->
+                (item.mediaType == MediaType.ALBUM || item is MediaCollection) &&
+                    (counts == null || item.provider != "library" || (counts[item.itemId] ?: 0) >= state.minimumAlbumTracks)
+            }
+            offset += limit
+            val hasMore = raw.size >= limit
+            if (visible.isNotEmpty() || !hasMore) return AlbumPage(visible, offset, hasMore)
         }
     }
 
@@ -541,6 +665,7 @@ class LibraryListViewModel(
         val filters: LibraryFilters = LibraryFilters.DEFAULT,
         // Audiobooks only: GROUPED sends `collapse_collections`, so a series comes back as one row.
         val seriesGrouping: SeriesGrouping = SeriesGrouping.FLAT,
+        val minimumAlbumTracks: Int = 0,
     ) {
         /** The type of the rows: the Audiobooks list shows artists while [filters] name an artist type. */
         val listedMediaType: MediaType

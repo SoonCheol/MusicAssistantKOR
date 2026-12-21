@@ -181,6 +181,9 @@ class SettingsViewModel(
         }
     }
 
+    val minimumAlbumTracks = settings.minimumAlbumTracks
+    fun setMinimumAlbumTracks(value: Int) = settings.setMinimumAlbumTracks(value)
+
     val turntableEnabled = settings.turntableEnabled
     fun setTurntableEnabled(enabled: Boolean) = settings.setTurntableEnabled(enabled)
 

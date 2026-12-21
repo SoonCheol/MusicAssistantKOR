@@ -31,6 +31,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+@Serializable
+private data class AlbumCountResponse(
+    @SerialName("server_id") val serverId: String,
+    val counts: Map<String, Int>,
+)
+
+private data class AlbumCountCache(
+    val connection: MobileTagConnection,
+    val response: AlbumCountResponse,
+    val fetched: TimeMark,
+)
 
 @Serializable
 private data class MobileTagCapabilities(
@@ -102,6 +117,20 @@ class MobileTagRepository(private val settings: SettingsRepository, private val 
             }
         }
     }
+    private val albumCountCache = MutableStateFlow<AlbumCountCache?>(null)
+
+    suspend fun albumCounts(serverId: String): Map<String, Int> {
+        val connection = checkNotNull(settings.mobileTagConnection.value) { "MetaFill 연결 설정이 필요합니다." }
+        albumCountCache.value?.takeIf { it.connection == connection && it.response.serverId == serverId && it.fetched.elapsedNow() < 1.minutes }
+            ?.let { return it.response.counts }
+        val response = json.decodeFromString(AlbumCountResponse.serializer(), request(connection, "album-counts", timeoutMs = 15_000))
+        check(response.serverId == serverId) { "현재 Music Assistant 서버와 MetaFill 서버가 다릅니다." }
+        check(settings.mobileTagConnection.value == connection) { "MetaFill 연결 설정이 변경되었습니다." }
+        check(response.counts.values.all { it >= 0 }) { "앨범 곡 수 응답 오류" }
+        albumCountCache.value = AlbumCountCache(connection, response, TimeSource.Monotonic.markNow())
+        return response.counts
+    }
+
     private val _availability = MutableStateFlow<MobileTagAvailability?>(null)
     val availability = _availability.asStateFlow()
     private val _connectionError = MutableStateFlow<String?>(null)

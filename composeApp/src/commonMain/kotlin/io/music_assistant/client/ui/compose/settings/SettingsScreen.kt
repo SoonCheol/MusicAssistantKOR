@@ -475,6 +475,22 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                     )
 
                     RecommendationDisplaySection(viewModel)
+                    val minimumAlbumTracks by viewModel.minimumAlbumTracks.collectAsStateWithLifecycle()
+                    SectionCard {
+                        Text("앨범 표시", style = MaterialTheme.typography.titleMedium)
+                        Text("최소 수록곡 수 (MetaFill 연결 필요)", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0, 2, 3, 5, 10).forEach { count ->
+                                val label = if (count == 0) "제한 없음" else "${count}곡 이상"
+                                if (count == minimumAlbumTracks) {
+                                    Button(onClick = { viewModel.setMinimumAlbumTracks(count) }) { Text(label) }
+                                } else {
+                                    OutlinedButton(onClick = { viewModel.setMinimumAlbumTracks(count) }) { Text(label) }
+                                }
+                            }
+                        }
+                    }
                     val turntableEnabled by viewModel.turntableEnabled.collectAsStateWithLifecycle()
                     SectionCard {
                         Row(

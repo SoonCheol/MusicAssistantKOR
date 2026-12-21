@@ -108,6 +108,16 @@ class SettingsRepository(
         _turntableEnabled.update { enabled }
     }
 
+    // KOR-only library display filter; zero preserves the original list.
+    private val _minimumAlbumTracks = MutableStateFlow(settings.getInt("kor_minimum_album_tracks", 0).takeIf { it in setOf(0, 2, 3, 5, 10) } ?: 0)
+    val minimumAlbumTracks = _minimumAlbumTracks.asStateFlow()
+
+    fun setMinimumAlbumTracks(value: Int) {
+        require(value in setOf(0, 2, 3, 5, 10))
+        settings.putInt("kor_minimum_album_tracks", value)
+        _minimumAlbumTracks.value = value
+    }
+
     // Optional MetaFill integration. Credentials live only in the secrets store.
     data class MobileTagConnection(val url: String, val token: String) {
         override fun toString(): String = "MobileTagConnection(redacted)"
