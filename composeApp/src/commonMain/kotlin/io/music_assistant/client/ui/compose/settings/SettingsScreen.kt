@@ -262,6 +262,9 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
         ) {
             // Keep KOR settings inline, but give server and playback/interface settings
             // separate columns when the available window can comfortably fit both.
+            val settingsColumnWidth =
+                if (maxWidth >= 720.dp) (maxWidth - 48.dp) / 2 else maxWidth - 32.dp
+
             FlowRow(
                 maxItemsInEachRow = if (maxWidth >= 720.dp) 2 else 1,
                 modifier = Modifier
@@ -276,9 +279,7 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Column(
-                    modifier = Modifier.width(
-                        if (maxWidth >= 720.dp) (maxWidth - 48.dp) / 2 else maxWidth - 32.dp,
-                    ),
+                    modifier = Modifier.width(settingsColumnWidth),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     AppVersionSection(viewModel.appVersion)
@@ -451,9 +452,7 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 }
 
                 Column(
-                    modifier = Modifier.width(
-                        if (maxWidth >= 720.dp) (maxWidth - 48.dp) / 2 else maxWidth - 32.dp,
-                    ),
+                    modifier = Modifier.width(settingsColumnWidth),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (isAuthenticated) {
