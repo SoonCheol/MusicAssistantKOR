@@ -543,14 +543,16 @@ class LibraryListViewModel(
                 val initial = _state.value
                 val serverId = currentServerId()
                 val minimum = initial.minimumAlbumTracks
+                // A requested minimum is a strict filter: never fall back to showing
+                // every album when the count service is unavailable.
                 val counts = if (minimum > 0) {
                     try {
                         checkNotNull(mobileTagRepository).albumCounts(checkNotNull(serverId))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        _toasts.emit("앨범 곡 수를 불러올 수 없어 전체 앨범을 표시합니다. MetaFill 연결을 확인하세요.")
-                        null
+                        _toasts.emit("앨범 곡 수 조회에 실패했습니다. MetaFill 연결과 서버를 확인하세요.")
+                        throw e
                     }
                 } else null
                 val sortMenu = librarySortRepository.menu(MediaType.ALBUM)
@@ -612,8 +614,12 @@ class LibraryListViewModel(
                 state.serverSearchQuery(), state.filters, state.seriesGrouping, albumLimit = limit,
             )).getOrThrow()
             val visible = raw.filter { item ->
-                (item.mediaType == MediaType.ALBUM || item is MediaCollection) &&
-                    (counts == null || item.provider != "library" || (counts[item.itemId] ?: 0) >= state.minimumAlbumTracks)
+                when {
+                    item.mediaType == MediaType.ALBUM ->
+                        counts == null || (counts[item.itemId] ?: 0) >= state.minimumAlbumTracks
+                    item is MediaCollection -> counts == null
+                    else -> false
+                }
             }
             offset += limit
             val hasMore = raw.size >= limit
