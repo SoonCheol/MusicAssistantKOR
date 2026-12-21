@@ -7,6 +7,7 @@ import io.music_assistant.client.api.Request
 import io.music_assistant.client.data.MainDataSource
 import io.music_assistant.client.data.model.client.items.AppMediaItem
 import io.music_assistant.client.data.model.client.items.Genre
+import io.music_assistant.client.data.model.client.items.RecommendationFolder
 import io.music_assistant.client.data.play.PlayDispatcher
 import io.music_assistant.client.data.play.PlayMode
 import io.music_assistant.client.data.play.PlayRequest
@@ -20,7 +21,7 @@ import kotlinx.coroutines.launch
 /**
  * Backs one level of the folder-style Browse screen. [path] is the server browse path for this
  * level (null = provider root); a folder's [AppMediaItem.uri] becomes the next level's path.
- * The server returns the full level in one shot, so there's no pagination/sort/favorites here.
+ * The server returns the full level in one shot, so folder ordering is local; no pagination.
  */
 class BrowseViewModel(
     private val path: String?,
@@ -44,7 +45,7 @@ class BrowseViewModel(
             val rootResult = mediaItemRepository.fetchMediaItems(Request.Browse.atPath(path))
             val rootItems = rootResult.getOrNull()
             val filesystemRoots = if (path == null) {
-                rootItems.orEmpty().filterIsInstance<io.music_assistant.client.data.model.client.items.RecommendationFolder>()
+                rootItems.orEmpty().filterIsInstance<RecommendationFolder>()
                     .filter { folder ->
                         !folder.isParentLink &&
                             folder.displayName.startsWith("Filesystem", ignoreCase = true) &&
@@ -62,7 +63,19 @@ class BrowseViewModel(
                 rootResult
             }
             result.getOrNull()
-                ?.let { items -> _state.update { DataState.Data(items) } }
+                ?.let { items ->
+                    // Keep the provider picker unchanged; within folders, show subfolders first.
+                    val sortedItems = if (path == null && result == rootResult) {
+                        items
+                    } else {
+                        val folders = items.filterIsInstance<RecommendationFolder>()
+                        folders.filter { it.isParentLink } +
+                            folders.filterNot { it.isParentLink }
+                                .sortedBy { it.displayName.lowercase() } +
+                            items.filterNot { it is RecommendationFolder }
+                    }
+                    _state.update { DataState.Data(sortedItems) }
+                }
                 ?: run {
                     Logger.e("Error browsing path=$path:", result.exceptionOrNull())
                     _state.update { DataState.Error() }
