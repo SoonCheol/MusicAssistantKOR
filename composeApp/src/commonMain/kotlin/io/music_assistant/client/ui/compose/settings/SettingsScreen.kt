@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -275,7 +276,9 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(
+                        if (maxWidth >= 720.dp) (maxWidth - 48.dp) / 2 else maxWidth - 32.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     AppVersionSection(viewModel.appVersion)
@@ -448,7 +451,9 @@ fun SettingsScreen(goHome: () -> Unit, exitApp: () -> Unit) {
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(
+                        if (maxWidth >= 720.dp) (maxWidth - 48.dp) / 2 else maxWidth - 32.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (isAuthenticated) {
