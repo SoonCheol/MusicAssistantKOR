@@ -605,7 +605,10 @@ class LibraryListViewModel(
         startOffset: Int,
         counts: Map<String, Int>?,
     ): AlbumPage {
-        val limit = if (counts == null) PAGE_SIZE else 200
+        // Keep the Music Assistant request at the app's proven page size.
+        // The count filter scans additional pages as needed; requesting an oversized
+        // page can be rejected by server versions that enforce the standard limit.
+        val limit = PAGE_SIZE
         var offset = startOffset
         // Advance using the raw server page, even when all its items are hidden.
         while (true) {
