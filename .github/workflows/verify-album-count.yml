@@ -1,0 +1,72 @@
+name: Verify Music Assistant album counts
+on:
+  workflow_dispatch:
+  push:
+    branches: [kor]
+    paths:
+      - '.github/workflows/verify-album-count.yml'
+permissions: {}
+jobs:
+  read-only-probe:
+    if: github.ref == 'refs/heads/kor'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    env:
+      PORTAINER_URL: ${{ secrets.PORTAINER_URL || vars.PORTAINER_URL || secrets.PORTAINER_BASE_URL || vars.PORTAINER_BASE_URL }}
+      PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+      PORTAINER_ENV_ID: ${{ vars.PORTAINER_ENV_ID || '7' }}
+    steps:
+      - name: Aggregate album track counts without modifying the database
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error, urllib.parse
+          base = os.environ.get('PORTAINER_URL', '').rstrip('/')
+          key = os.environ.get('PORTAINER_API_KEY', '')
+          if not base or not key:
+              raise SystemExit('Missing PORTAINER_URL (or PORTAINER_BASE_URL) or PORTAINER_API_KEY in this repository.')
+          parsed = urllib.parse.urlsplit(base)
+          if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+              raise SystemExit('Portainer URL must be HTTPS without credentials, query or fragment.')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          endpoint = int(os.environ['PORTAINER_ENV_ID'])
+          prefix = f'{base}/api/endpoints/{endpoint}/docker'
+          def request(path, data=None, raw=False):
+              payload = None if data is None else json.dumps(data).encode()
+              req = urllib.request.Request(prefix + path, data=payload, headers={'X-API-Key': key, 'Content-Type': 'application/json'})
+              try:
+                  with opener.open(req, timeout=30) as response:
+                      result = response.read()
+              except urllib.error.HTTPError as exc:
+                  raise SystemExit(f'Portainer Docker proxy: HTTP {exc.code}') from None
+              except urllib.error.URLError:
+                  raise SystemExit('Portainer connection failed.') from None
+              return result if raw else json.loads(result)
+          containers = request('/containers/json')
+          matches = [c for c in containers if '/music-assistant' in c.get('Names', [])]
+          if len(matches) != 1:
+              raise SystemExit('Exactly one running music-assistant container was not found.')
+          probe = '''import json, sqlite3
+          from pathlib import Path
+          candidates = list(Path('/data').rglob('library.db'))
+          if len(candidates) != 1:
+              raise SystemExit('Expected one library.db in /data')
+          con = sqlite3.connect(candidates[0].as_uri() + '?mode=ro', uri=True)
+          con.execute('PRAGMA query_only=ON')
+          columns = [row[1] for row in con.execute('PRAGMA table_info(album_tracks)')]
+          print('album_tracks columns:', json.dumps(columns))
+          if not {'album_id', 'track_id'}.issubset(columns):
+              raise SystemExit('Required columns not found')
+          counts = [row[0] for row in con.execute('SELECT COUNT(DISTINCT track_id) FROM album_tracks GROUP BY album_id')]
+          print(json.dumps({'albums_with_tracks': len(counts), 'album_track_links': sum(counts), 'at_least': {n: sum(c >= n for c in counts) for n in (2, 3, 5, 10)}}))
+          con.close()'''
+          exec_id = request('/containers/' + matches[0]['Id'] + '/exec', {'AttachStdout': True, 'AttachStderr': True, 'Tty': True, 'Cmd': ['python3', '-c', probe]})['Id']
+          output = request('/exec/' + exec_id + '/start', {'Detach': False, 'Tty': True}, raw=True)
+          print(output.decode('utf-8', errors='replace').strip())
+          status = request('/exec/' + exec_id + '/json')
+          if status.get('Running') or status.get('ExitCode') != 0:
+              raise SystemExit('Database probe failed.')
+          PY
