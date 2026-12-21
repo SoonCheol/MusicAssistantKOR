@@ -586,4 +586,6 @@
   <string name="cd_lyrics_unpin">가사창 고정 해제</string>
   <string name="lyrics_none">가사가 없습니다</string>
   <string name="transcript_none">스크립트가 없습니다</string>
+  <string name="kor_play_folder_recursive">하위 폴더 포함 재생</string>
+  <string name="kor_favorite_folders">즐겨찾기 폴더</string>
 </resources>

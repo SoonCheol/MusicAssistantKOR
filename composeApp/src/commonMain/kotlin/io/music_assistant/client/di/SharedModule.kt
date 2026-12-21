@@ -243,7 +243,7 @@ fun sharedModule(
         }
         factory { LibraryCategoriesViewModel(get(), get()) }
         factory { params -> LibraryListViewModel(params[0], get(), get(), get(), get(), get(), get(), get(), get()) }
-        factory { params -> BrowseViewModel(params.getOrNull<String>(), get(), get(), get()) }
+        factory { params -> BrowseViewModel(params.getOrNull<String>(), get(), get(), get(), get()) }
         factory { params ->
             ItemDetailsViewModel(
                 get(),

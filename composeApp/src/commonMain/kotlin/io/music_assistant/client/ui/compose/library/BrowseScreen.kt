@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -27,12 +28,15 @@ import io.music_assistant.client.settings.ViewMode
 import io.music_assistant.client.ui.compose.common.DataState
 import io.music_assistant.client.ui.compose.common.ToastHost
 import io.music_assistant.client.ui.compose.common.items.FolderTitleWithMenu
+import io.music_assistant.client.ui.compose.common.items.FolderFavoriteActions
+import io.music_assistant.client.ui.compose.common.items.LocalFolderFavoriteActions
 import io.music_assistant.client.ui.compose.common.items.ProvideClickActions
 import io.music_assistant.client.ui.compose.common.rememberToastState
 import io.music_assistant.client.ui.compose.common.viewmodel.ActionsViewModel
 import io.music_assistant.client.ui.compose.nav.TopBarLayout
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.common_back
+import musicassistantclient.composeapp.generated.resources.kor_favorite_folders
 import musicassistantclient.composeapp.generated.resources.library_empty
 import musicassistantclient.composeapp.generated.resources.library_error
 import musicassistantclient.composeapp.generated.resources.nav_browse
@@ -60,77 +64,114 @@ fun BrowseScreen(
     }
 
     val dataState by browseViewModel.state.collectAsStateWithLifecycle()
+    val favoritesState by browseViewModel.folderFavorites.collectAsStateWithLifecycle()
+    val (serverId, favorites) = favoritesState
+    val favoriteActions = if (serverId != null) FolderFavoriteActions(
+        canFavorite = { folder ->
+            val path = folder.path ?: folder.uri
+            !folder.isParentLink && !path.isNullOrBlank() && path != FAVORITE_FOLDERS_PATH
+        },
+        isFavorite = { folder ->
+            favorites.any { it.provider == folder.provider && it.path == (folder.path ?: folder.uri) }
+        },
+        toggle = browseViewModel::toggleFavorite,
+    ) else null
+    val favoriteItems = favorites.sortedBy { it.name.lowercase() }.map {
+        RecommendationFolder(
+            itemId = it.itemId,
+            provider = it.provider,
+            name = it.name,
+            uri = it.uri,
+            images = emptyMap(),
+            path = it.path,
+            isPlayable = it.isPlayable,
+        )
+    }
+    val visibleState: DataState<List<AppMediaItem>> =
+        if (browseViewModel.isFavorites) DataState.Data(favoriteItems) else dataState
+    val favoritesLabel = stringResource(Res.string.kor_favorite_folders)
 
-    TopBarLayout(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (currentFolder != null) {
-                        ProvideClickActions(ClickContext.BROWSE) {
-                            FolderTitleWithMenu(
-                                item = currentFolder,
-                                onPlayOption = browseViewModel::onPlayClick,
-                                libraryActions = actionsViewModel,
+    CompositionLocalProvider(LocalFolderFavoriteActions provides favoriteActions) {
+        TopBarLayout(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        if (currentFolder != null) {
+                            ProvideClickActions(ClickContext.BROWSE) {
+                                FolderTitleWithMenu(
+                                    item = currentFolder,
+                                    onPlayOption = browseViewModel::onPlayClick,
+                                    libraryActions = actionsViewModel,
+                                )
+                            }
+                        } else {
+                            Text(title ?: stringResource(Res.string.nav_browse))
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(Res.string.common_back),
                             )
                         }
-                    } else {
-                        Text(title ?: stringResource(Res.string.nav_browse))
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.common_back),
+                    },
+                )
+            },
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ProvideClickActions(ClickContext.BROWSE) {
+                    when (val state = visibleState) {
+                        is DataState.Loading -> CenteredContent { CircularProgressIndicator() }
+
+                        is DataState.Error -> CenteredMessage(
+                            text = stringResource(Res.string.library_error),
+                            color = MaterialTheme.colorScheme.error,
                         )
-                    }
-                },
-            )
-        },
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            ProvideClickActions(ClickContext.BROWSE) {
-                when (val state = dataState) {
-                    is DataState.Loading -> CenteredContent { CircularProgressIndicator() }
 
-                    is DataState.Error -> CenteredMessage(
-                        text = stringResource(Res.string.library_error),
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                        is DataState.NoData -> CenteredMessage(stringResource(Res.string.library_empty))
 
-                    is DataState.NoData -> CenteredMessage(stringResource(Res.string.library_empty))
-
-                    is DataState.Data,
-                    is DataState.Stale,
-                    -> {
-                        val items = state.dataOrNull.orEmpty()
-                        if (items.isEmpty()) {
-                            CenteredMessage(stringResource(Res.string.library_empty))
-                        } else {
-                            AdaptiveMediaGrid(
-                                modifier = Modifier.fillMaxSize(),
-                                items = items,
-                                isLoadingMore = false,
-                                hasMore = false,
-                                viewMode = ViewMode.LIST,
-                                onNavigateClick = onNavigateClick,
-                                onPlayClick = browseViewModel::onPlayClick,
-                                playlistActions = actionsViewModel,
-                                libraryActions = actionsViewModel,
-                                progressActions = actionsViewModel,
-                                contentPadding = contentPadding,
-                            )
+                        is DataState.Data,
+                        is DataState.Stale,
+                        -> {
+                            val items = if (browseViewModel.isRoot) {
+                                listOf(RecommendationFolder(
+                                    itemId = FAVORITE_FOLDERS_PATH,
+                                    provider = "kor-local",
+                                    name = favoritesLabel,
+                                    uri = null,
+                                    images = emptyMap(),
+                                    path = FAVORITE_FOLDERS_PATH,
+                                )) + state.dataOrNull.orEmpty()
+                            } else state.dataOrNull.orEmpty()
+                            if (items.isEmpty()) {
+                                CenteredMessage(stringResource(Res.string.library_empty))
+                            } else {
+                                AdaptiveMediaGrid(
+                                    modifier = Modifier.fillMaxSize(),
+                                    items = items,
+                                    isLoadingMore = false,
+                                    hasMore = false,
+                                    viewMode = ViewMode.LIST,
+                                    onNavigateClick = onNavigateClick,
+                                    onPlayClick = browseViewModel::onPlayClick,
+                                    playlistActions = actionsViewModel,
+                                    libraryActions = actionsViewModel,
+                                    progressActions = actionsViewModel,
+                                    contentPadding = contentPadding,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            ToastHost(
-                toastState = toastState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 48.dp),
-            )
+                ToastHost(
+                    toastState = toastState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 48.dp),
+                )
+            }
         }
     }
 }

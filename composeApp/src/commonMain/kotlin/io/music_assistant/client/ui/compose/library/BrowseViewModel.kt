@@ -12,9 +12,15 @@ import io.music_assistant.client.data.play.PlayDispatcher
 import io.music_assistant.client.data.play.PlayMode
 import io.music_assistant.client.data.play.PlayRequest
 import io.music_assistant.client.data.repository.MediaItemRepository
+import io.music_assistant.client.settings.SettingsRepository
+import io.music_assistant.client.settings.SettingsRepository.FavoriteBrowseFolder
+import io.music_assistant.client.utils.HasConnectionData
 import io.music_assistant.client.ui.compose.common.DataState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -28,15 +34,40 @@ class BrowseViewModel(
     private val playDispatcher: PlayDispatcher,
     private val mainDataSource: MainDataSource,
     private val mediaItemRepository: MediaItemRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow<DataState<List<AppMediaItem>>>(DataState.Loading())
     val state = _state.asStateFlow()
 
+    val isRoot = path == null
+    val isFavorites = path == FAVORITE_FOLDERS_PATH
+
+    val folderFavorites = combine(
+        settings.favoriteBrowseFolders,
+        mainDataSource.apiClient.sessionState,
+    ) { stored, session ->
+        val serverId = (session as? HasConnectionData)?.serverInfo?.serverId
+        serverId to (serverId?.let { stored[it] }.orEmpty())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null to emptyList<FavoriteBrowseFolder>())
+
+    fun toggleFavorite(folder: RecommendationFolder) {
+        val serverId = (mainDataSource.apiClient.sessionState.value as? HasConnectionData)
+            ?.serverInfo?.serverId ?: return
+        val folderPath = folder.path ?: folder.uri ?: return
+        if (folder.isParentLink || folderPath == FAVORITE_FOLDERS_PATH || folderPath.isBlank()) return
+        settings.toggleFavoriteBrowseFolder(
+            serverId,
+            FavoriteBrowseFolder(folder.provider, folder.itemId, folderPath,
+                folder.displayName, folder.uri, folder.isPlayable),
+        )
+    }
+
     init {
-        load()
+        if (!isFavorites) load()
     }
 
     fun load() {
+        if (isFavorites) return
         viewModelScope.launch {
             _state.update { DataState.Loading() }
             // KOR convenience: from the Browse entry, skip the provider picker when a
@@ -102,3 +133,5 @@ class BrowseViewModel(
         }
     }
 }
+
+internal const val FAVORITE_FOLDERS_PATH = "kor-local://favorite-folders"

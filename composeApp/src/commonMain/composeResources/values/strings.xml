@@ -594,4 +594,6 @@
   <string name="cd_lyrics_unpin">Unpin lyrics</string>
   <string name="lyrics_none">No lyrics available</string>
   <string name="transcript_none">No transcript available</string>
+  <string name="kor_play_folder_recursive">Play including subfolders</string>
+  <string name="kor_favorite_folders">Favorite folders</string>
 </resources>

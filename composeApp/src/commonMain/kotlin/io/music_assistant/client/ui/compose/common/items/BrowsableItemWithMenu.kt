@@ -2,6 +2,18 @@ package io.music_assistant.client.ui.compose.common.items
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.dp
+import compose.icons.TablerIcons
+import compose.icons.tablericons.Heart
+import compose.icons.tablericons.HeartBroken
+import io.music_assistant.client.data.model.client.QueueOption
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
@@ -32,6 +44,9 @@ import io.music_assistant.client.ui.compose.common.RemoveFromLibraryConfirmation
 import io.music_assistant.client.ui.compose.common.providers.ProviderIconFetcher
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.action_remove
+import musicassistantclient.composeapp.generated.resources.action_favorite
+import musicassistantclient.composeapp.generated.resources.action_unfavorite
+import musicassistantclient.composeapp.generated.resources.kor_play_folder_recursive
 import musicassistantclient.composeapp.generated.resources.dialog_remove_from_playlist_message
 import musicassistantclient.composeapp.generated.resources.dialog_remove_from_playlist_title
 import org.jetbrains.compose.resources.stringResource
@@ -314,18 +329,23 @@ fun PodcastWithMenu(
     }
 }
 
-/**
- * A playable browse folder offers the playback block on long press. Other folders (provider
- * roots, the ".." entry) are navigation only: no menu, and not dimmed.
- */
-/** Reuse the exact browse-folder playback menu on the current folder's title. */
+/** Local bookmarks exist only inside the folder browser, never in the MA library. */
+internal data class FolderFavoriteActions(
+    val canFavorite: (RecommendationFolder) -> Boolean,
+    val isFavorite: (RecommendationFolder) -> Boolean,
+    val toggle: (RecommendationFolder) -> Unit,
+)
+
+internal val LocalFolderFavoriteActions = staticCompositionLocalOf<FolderFavoriteActions?> { null }
+
 @Composable
 fun FolderTitleWithMenu(
     item: RecommendationFolder,
     onPlayOption: PlayHandler<RecommendationFolder>,
     libraryActions: LibraryActions,
 ) {
-    if (!item.isPlayable || item.isParentLink || item.mediaUri.isNullOrBlank()) {
+    val canBookmark = LocalFolderFavoriteActions.current?.canFavorite?.invoke(item) == true
+    if (item.isParentLink || (!canBookmark && (!item.isPlayable || item.mediaUri.isNullOrBlank()))) {
         Text(item.displayName)
         return
     }
@@ -354,8 +374,9 @@ fun FolderWithMenu(
     onPlayOption: PlayHandler<RecommendationFolder>,
     libraryActions: LibraryActions,
 ) {
+    val canBookmark = LocalFolderFavoriteActions.current?.canFavorite?.invoke(item) == true
     when {
-        item.isPlayable -> BrowsableItemWithMenu(
+        !item.isParentLink && (item.isPlayable || canBookmark) -> BrowsableItemWithMenu(
             modifier = when (viewMode) {
                 ViewMode.GRID -> Modifier
                 ViewMode.LIST -> Modifier.fillMaxWidth()
@@ -365,13 +386,7 @@ fun FolderWithMenu(
             onPlayOption = onPlayOption,
             libraryActions = libraryActions,
         ) { mod, onClick, onLongClick ->
-            FolderCell(
-                modifier = mod,
-                item = item,
-                viewMode = viewMode,
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
+            BookmarkFolderCell(mod, item, viewMode, onClick, onLongClick)
         }
 
         else -> FolderCell(
@@ -379,6 +394,36 @@ fun FolderWithMenu(
             viewMode = viewMode,
             onClick = onNavigateClick,
             onLongClick = {},
+        )
+    }
+}
+
+@Composable
+private fun BookmarkFolderCell(
+    modifier: Modifier,
+    item: RecommendationFolder,
+    viewMode: ViewMode,
+    onClick: (RecommendationFolder) -> Unit,
+    onLongClick: (RecommendationFolder) -> Unit,
+) {
+    if (viewMode == ViewMode.LIST && LocalFolderFavoriteActions.current?.isFavorite?.invoke(item) == true) {
+        Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                FolderCell(
+                    item = item, viewMode = viewMode, onClick = onClick, onLongClick = onLongClick,
+                )
+            }
+            Icon(
+                imageVector = TablerIcons.Heart,
+                contentDescription = stringResource(Res.string.action_unfavorite),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 12.dp),
+            )
+        }
+    } else {
+        FolderCell(
+            modifier = modifier, item = item, viewMode = viewMode,
+            onClick = onClick, onLongClick = onLongClick,
         )
     }
 }
@@ -429,7 +474,7 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
     Box(modifier = modifier) {
         // Browsable items stay navigable even when non-playable; dim + drop playback actions.
         val contentModifier = Modifier.align(Alignment.Center)
-            .then(if (item.isPlayable) Modifier else Modifier.alpha(DISABLED_ITEM_ALPHA))
+            .then(if (item.isPlayable || item is RecommendationFolder) Modifier else Modifier.alpha(DISABLED_ITEM_ALPHA))
         itemComposable(
             contentModifier,
             onNavigateClick,
@@ -439,7 +484,22 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
             expanded = expandedItemId == item.itemId,
             onDismissRequest = { expandedItemId = null },
         ) {
-            ItemActionMenuItems(clickContext, actions) { action ->
+            // A server-playable browse folder already expands the folder URI recursively.
+            // Clarify the replace/play entry rather than adding a duplicate operation.
+            val recursivePlay = ItemAction.Play(QueueOption.REPLACE)
+            val hasRecursivePlay = item is RecommendationFolder && recursivePlay in actions
+            if (hasRecursivePlay) {
+                val label = stringResource(Res.string.kor_play_folder_recursive)
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
+                    onClick = {
+                        expandedItemId = null
+                        recursivePlay.toPlayMode()?.let { onPlayOption(item, it) }
+                    },
+                )
+            }
+            ItemActionMenuItems(clickContext, if (hasRecursivePlay) actions.filterNot { it == recursivePlay } else actions) { action ->
                 expandedItemId = null
                 when (action) {
                     is ItemAction.Play,
@@ -458,6 +518,23 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
                     ItemAction.Customize -> Unit
                     else -> Unit
                 }
+            }
+            val folder = item as? RecommendationFolder
+            val favorites = LocalFolderFavoriteActions.current
+            if (folder != null && favorites != null && favorites.canFavorite(folder)) {
+                if (actions.isNotEmpty()) HorizontalDivider()
+                val saved = favorites.isFavorite(folder)
+                val label = stringResource(if (saved) Res.string.action_unfavorite else Res.string.action_favorite)
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = {
+                        Icon(if (saved) TablerIcons.HeartBroken else TablerIcons.Heart, contentDescription = label)
+                    },
+                    onClick = {
+                        expandedItemId = null
+                        favorites.toggle(folder)
+                    },
+                )
             }
             navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) }
         }

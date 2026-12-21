@@ -118,6 +118,38 @@ class SettingsRepository(
         _minimumAlbumTracks.value = value
     }
 
+    // Local browse bookmarks, grouped by the MA server's identity (not its address).
+    @Serializable
+    data class FavoriteBrowseFolder(
+        val provider: String,
+        val itemId: String,
+        val path: String,
+        val name: String,
+        val uri: String?,
+        val isPlayable: Boolean,
+    )
+
+    private val _favoriteBrowseFolders = MutableStateFlow(
+        runCatching {
+            myJson.decodeFromString<Map<String, List<FavoriteBrowseFolder>>>(
+                settings.getString("kor_favorite_browse_folders", "{}"),
+            )
+        }.getOrDefault(emptyMap()),
+    )
+    val favoriteBrowseFolders = _favoriteBrowseFolders.asStateFlow()
+
+    fun toggleFavoriteBrowseFolder(serverId: String, folder: FavoriteBrowseFolder) {
+        val all = _favoriteBrowseFolders.value
+        val current = all[serverId].orEmpty()
+        val matches: (FavoriteBrowseFolder) -> Boolean = {
+            it.provider == folder.provider && it.path == folder.path
+        }
+        val next = if (current.any(matches)) current.filterNot(matches) else current + folder
+        val updated = all + (serverId to next)
+        settings.putString("kor_favorite_browse_folders", myJson.encodeToString(updated))
+        _favoriteBrowseFolders.value = updated
+    }
+
     // Optional MetaFill integration. Credentials live only in the secrets store.
     data class MobileTagConnection(val url: String, val token: String) {
         override fun toString(): String = "MobileTagConnection(redacted)"

@@ -679,7 +679,7 @@ private fun mainNavEntryProvider(
             BrowseScreen(
                 browseViewModel = browseViewModel,
                 title = browse.title,
-                currentFolder = if (browse.folderId != null && browse.folderProvider != null && browse.folderUri != null) {
+                currentFolder = if (browse.folderId != null && browse.folderProvider != null) {
                     RecommendationFolder(
                         itemId = browse.folderId,
                         provider = browse.folderProvider,
