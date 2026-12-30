@@ -6,8 +6,10 @@ import co.touchlab.kermit.Logger
 import io.music_assistant.client.api.Request
 import io.music_assistant.client.data.MainDataSource
 import io.music_assistant.client.data.model.client.items.AppMediaItem
+import io.music_assistant.client.data.model.client.QueueOption
 import io.music_assistant.client.data.model.client.items.Genre
 import io.music_assistant.client.data.model.client.items.RecommendationFolder
+import io.music_assistant.client.data.model.client.items.Track
 import io.music_assistant.client.data.play.PlayDispatcher
 import io.music_assistant.client.data.play.PlayMode
 import io.music_assistant.client.data.play.PlayRequest
@@ -16,13 +18,21 @@ import io.music_assistant.client.settings.SettingsRepository
 import io.music_assistant.client.settings.SettingsRepository.FavoriteBrowseFolder
 import io.music_assistant.client.utils.HasConnectionData
 import io.music_assistant.client.ui.compose.common.DataState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import musicassistantclient.composeapp.generated.resources.Res
+import musicassistantclient.composeapp.generated.resources.kor_folder_no_tracks
+import musicassistantclient.composeapp.generated.resources.library_error
+import org.jetbrains.compose.resources.getString
 
 /**
  * Backs one level of the folder-style Browse screen. [path] is the server browse path for this
@@ -38,6 +48,9 @@ class BrowseViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow<DataState<List<AppMediaItem>>>(DataState.Loading())
     val state = _state.asStateFlow()
+    private val _folderPlayToasts = MutableSharedFlow<String>()
+    val folderPlayToasts = _folderPlayToasts.asSharedFlow()
+    private var folderOnlyPlayJob: Job? = null
 
     val isRoot = path == null
     val isFavorites = path == FAVORITE_FOLDERS_PATH
@@ -114,8 +127,34 @@ class BrowseViewModel(
         }
     }
 
+    // Browse only the selected level, then enqueue explicit track URIs; never enqueue a folder URI.
+    fun playFolderOnly(folder: RecommendationFolder) {
+        val folderPath = folder.path ?: folder.uri ?: return
+        if (folder.isParentLink || folderPath.isBlank() || folderPath == FAVORITE_FOLDERS_PATH) return
+        val queueId = mainDataSource.selectedPlayer?.queueOrPlayerId ?: return
+        folderOnlyPlayJob?.cancel()
+        folderOnlyPlayJob = viewModelScope.launch {
+            val items = mediaItemRepository.fetchMediaItems(Request.Browse.atPath(folderPath))
+                .getOrElse { failure ->
+                    if (failure is CancellationException) throw failure
+                    Logger.e("Error browsing folder for direct playback: $folderPath", failure)
+                    _folderPlayToasts.emit(getString(Res.string.library_error))
+                    return@launch
+                }
+            val media = items.filterIsInstance<Track>()
+                .filter { it.isPlayable }
+                .mapNotNull { it.mediaUri?.takeIf { uri -> uri.isNotBlank() } }
+            if (media.isEmpty()) {
+                _folderPlayToasts.emit(getString(Res.string.kor_folder_no_tracks))
+                return@launch
+            }
+            playDispatcher.play(PlayRequest(queueId, media, QueueOption.REPLACE))
+        }
+    }
+
     // Mirrors ItemListViewModel.onPlayClick — play a browsed item on the selected player.
     fun onPlayClick(item: AppMediaItem, mode: PlayMode) {
+        folderOnlyPlayJob?.cancel()
         val queueId = mainDataSource.selectedPlayer?.queueOrPlayerId ?: return
         item.mediaUri?.let { mediaUri ->
             Logger.withTag("PlayDispatch")

@@ -46,6 +46,7 @@ import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.action_remove
 import musicassistantclient.composeapp.generated.resources.action_favorite
 import musicassistantclient.composeapp.generated.resources.action_unfavorite
+import musicassistantclient.composeapp.generated.resources.kor_play_folder_only
 import musicassistantclient.composeapp.generated.resources.kor_play_folder_recursive
 import musicassistantclient.composeapp.generated.resources.dialog_remove_from_playlist_message
 import musicassistantclient.composeapp.generated.resources.dialog_remove_from_playlist_title
@@ -337,6 +338,7 @@ internal data class FolderFavoriteActions(
 )
 
 internal val LocalFolderFavoriteActions = staticCompositionLocalOf<FolderFavoriteActions?> { null }
+internal val LocalPlayFolderOnly = staticCompositionLocalOf<((RecommendationFolder) -> Unit)?> { null }
 
 @Composable
 fun FolderTitleWithMenu(
@@ -487,7 +489,22 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
             // A server-playable browse folder already expands the folder URI recursively.
             // Clarify the replace/play entry rather than adding a duplicate operation.
             val recursivePlay = ItemAction.Play(QueueOption.REPLACE)
-            val hasRecursivePlay = item is RecommendationFolder && recursivePlay in actions
+            val folder = item as? RecommendationFolder
+            val hasRecursivePlay = folder != null && recursivePlay in actions
+            val playFolderOnly = LocalPlayFolderOnly.current
+            if (hasRecursivePlay && folder != null && playFolderOnly != null &&
+                !(folder.path ?: folder.uri).isNullOrBlank()
+            ) {
+                val label = stringResource(Res.string.kor_play_folder_only)
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
+                    onClick = {
+                        expandedItemId = null
+                        playFolderOnly(folder)
+                    },
+                )
+            }
             if (hasRecursivePlay) {
                 val label = stringResource(Res.string.kor_play_folder_recursive)
                 DropdownMenuItem(
@@ -519,7 +536,6 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
                     else -> Unit
                 }
             }
-            val folder = item as? RecommendationFolder
             val favorites = LocalFolderFavoriteActions.current
             if (folder != null && favorites != null && favorites.canFavorite(folder)) {
                 if (actions.isNotEmpty()) HorizontalDivider()

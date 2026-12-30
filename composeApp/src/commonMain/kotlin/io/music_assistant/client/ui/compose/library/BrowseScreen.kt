@@ -30,6 +30,7 @@ import io.music_assistant.client.ui.compose.common.ToastHost
 import io.music_assistant.client.ui.compose.common.items.FolderTitleWithMenu
 import io.music_assistant.client.ui.compose.common.items.FolderFavoriteActions
 import io.music_assistant.client.ui.compose.common.items.LocalFolderFavoriteActions
+import io.music_assistant.client.ui.compose.common.items.LocalPlayFolderOnly
 import io.music_assistant.client.ui.compose.common.items.ProvideClickActions
 import io.music_assistant.client.ui.compose.common.rememberToastState
 import io.music_assistant.client.ui.compose.common.viewmodel.ActionsViewModel
@@ -63,6 +64,10 @@ fun BrowseScreen(
         actionsViewModel.toasts.collect { toastState.showToast(it) }
     }
 
+    LaunchedEffect(browseViewModel) {
+        browseViewModel.folderPlayToasts.collect { toastState.showToast(it) }
+    }
+
     val dataState by browseViewModel.state.collectAsStateWithLifecycle()
     val favoritesState by browseViewModel.folderFavorites.collectAsStateWithLifecycle()
     val (serverId, favorites) = favoritesState
@@ -91,7 +96,10 @@ fun BrowseScreen(
         if (browseViewModel.isFavorites) DataState.Data(favoriteItems) else dataState
     val favoritesLabel = stringResource(Res.string.kor_favorite_folders)
 
-    CompositionLocalProvider(LocalFolderFavoriteActions provides favoriteActions) {
+    CompositionLocalProvider(
+        LocalFolderFavoriteActions provides favoriteActions,
+        LocalPlayFolderOnly provides browseViewModel::playFolderOnly,
+    ) {
         TopBarLayout(
             topBar = {
                 TopAppBar(
