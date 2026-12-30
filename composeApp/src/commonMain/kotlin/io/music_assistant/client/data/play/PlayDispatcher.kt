@@ -3,6 +3,9 @@ package io.music_assistant.client.data.play
 import co.touchlab.kermit.Logger
 import io.music_assistant.client.api.Request
 import io.music_assistant.client.api.ServiceClient
+import io.music_assistant.client.api.fetchAllPages
+import io.music_assistant.client.data.model.client.QueueOption
+import io.music_assistant.client.data.model.server.ServerQueueItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -82,8 +85,12 @@ class PlayDispatcher(
             while (true) {
                 val next = takeNext(queueId) ?: return
                 beforeSend(queueId)
-                apiClient.sendRequest(next.toRequest())
-                    .onFailure { log.w(it) { "play_media failed for $next: ${it.message}" } }
+                if (next.folderStart != null) {
+                    playFolderFromTrack(next)
+                } else {
+                    apiClient.sendRequest(next.toRequest())
+                        .onFailure { log.w(it) { "play_media failed for $next: ${it.message}" } }
+                }
             }
         } catch (e: Throwable) {
             // Only app-scope cancellation or a broken no-throw contract of sendRequest gets here.
@@ -103,6 +110,43 @@ class PlayDispatcher(
                 ?: (current - queueId)
         }
         return next
+    }
+
+    // Keep the entire folder in its original order, including tracks before the selected one.
+    // Clear + ADD leaves the queue stopped; play_index starts only the desired queue item.
+    // All steps share this queue's dispatcher lane, and repeat is never changed.
+    private suspend fun playFolderFromTrack(request: PlayRequest) {
+        val selected = request.folderStart ?: return
+        val id = request.queueOrPlayerId
+        suspend fun send(step: Request): Boolean = apiClient.sendRequest(step)
+            .onFailure { log.w(it) { "Folder playback failed: ${step.command}" } }.isSuccess
+
+        if (!send(Request.Queue.stop(id))) return
+        if (!send(Request.Queue.clear(id, skipStop = true))) return
+        if (!send(Request.Queue.setShuffle(id, false))) return
+        if (request.disableAutoplay && !send(Request.Queue.setDontStopTheMusic(id, false))) return
+        if (!send(request.copy(option = QueueOption.ADD).toRequest())) return
+
+        val items = Request.Queue.items(id).fetchAllPages { page ->
+            apiClient.sendRequest(page).getOrNull()?.resultAs<List<ServerQueueItem>>()
+        }.orEmpty()
+        val exact = items.firstOrNull { it.mediaItem?.uri == selected.mediaUri }
+        val target = exact ?: items.firstOrNull { entry ->
+            val media = entry.mediaItem ?: return@firstOrNull false
+            (media.itemId == selected.itemId && media.provider == selected.provider) ||
+                media.providerMappings.orEmpty().any { mapping ->
+                    (mapping.itemId == selected.itemId &&
+                        (mapping.providerInstance == selected.provider || mapping.providerDomain == selected.provider)) ||
+                        selected.providerMappings.orEmpty().any {
+                            it.itemId == mapping.itemId && it.providerInstance == mapping.providerInstance
+                        }
+                }
+        }
+        if (target == null) {
+            log.w { "Selected folder track not found in loaded queue: ${selected.mediaUri}" }
+            return
+        }
+        send(Request.Queue.playIndex(id, target.queueItemId))
     }
 
     private fun PlayRequest.toRequest() = Request.Library.play(

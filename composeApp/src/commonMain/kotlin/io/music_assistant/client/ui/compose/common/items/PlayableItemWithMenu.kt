@@ -9,6 +9,14 @@ import androidx.compose.runtime.collectAsState
 import io.music_assistant.client.data.model.server.Scope
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import io.music_assistant.client.data.model.client.QueueOption
+import io.music_assistant.client.ui.compose.common.LocalSimilarTracksSupported
+import musicassistantclient.composeapp.generated.resources.kor_play_folder_from_track
+import musicassistantclient.composeapp.generated.resources.kor_tag_edit
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
@@ -44,6 +52,8 @@ import musicassistantclient.composeapp.generated.resources.dialog_remove_from_pl
 import org.jetbrains.compose.resources.stringResource
 
 typealias PlayHandler<T> = (item: T, mode: PlayMode) -> Unit
+
+internal val LocalPlayFolderFromTrack = staticCompositionLocalOf<((Track) -> Unit)?> { null }
 
 @Composable
 fun TrackWithMenu(
@@ -260,7 +270,12 @@ private fun <T> PlayableItemWithMenu(
     // The tap action for this item's (kind, context) pair (PLAY_NOW outside customizable
     // screens). Null when the item isn't playable — then a tap opens the menu instead.
     val clickActionConfig = LocalClickActionConfig.current
-    val effectiveDefault = clickActionConfig.effectiveActionFor(item)
+    val similarSupported = LocalSimilarTracksSupported.current
+    val configuredDefault = clickActionConfig.effectiveActionFor(item)
+    val effectiveDefault = if (configuredDefault == ItemAction.StartEndlessMix && !similarSupported)
+        ItemAction.Play(QueueOption.REPLACE) else configuredDefault
+    val folderPlay = LocalPlayFolderFromTrack.current
+    val selectedTrack = item as? Track
 
     val actions = resolveLongClickActions(
         item = item,
@@ -274,7 +289,7 @@ private fun <T> PlayableItemWithMenu(
         playMediaSupport = clickActionConfig.playMediaSupport,
         defaultAction = effectiveDefault,
         customizationAllowed = true,
-    )
+    ).filter { similarSupported || it != ItemAction.StartEndlessMix }
 
     // Built outside the DropdownMenu so the multi-artist chooser dialog survives its dismissal.
     val navOptions = navigateToItem
@@ -302,7 +317,43 @@ private fun <T> PlayableItemWithMenu(
             expanded = expandedItemId == item.itemId,
             onDismissRequest = { expandedItemId = null },
         ) {
-            ItemActionMenuItems(clickActionConfig.context, actions, defaultAction = effectiveDefault) { action ->
+            GroupedItemActionMenuItems(
+                clickContext = clickActionConfig.context,
+                actions = actions,
+                defaultAction = effectiveDefault,
+                trackSpecific = selectedTrack != null,
+                playbackExtra = if (selectedTrack != null && selectedTrack.isPlayable &&
+                    !selectedTrack.mediaUri.isNullOrBlank() && folderPlay != null) {
+                    {
+                        DropdownMenuItem(
+                            modifier = Modifier.height(44.dp),
+                            text = { Text(stringResource(Res.string.kor_play_folder_from_track)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },
+                            onClick = {
+                                expandedItemId = null
+                                folderPlay(selectedTrack)
+                            },
+                        )
+                    }
+                } else null,
+                managementExtra = if (selectedTrack != null) {
+                    {
+                        DropdownMenuItem(
+                            modifier = Modifier.height(44.dp),
+                            text = { Text(stringResource(Res.string.kor_tag_edit)) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            enabled = canEditTags,
+                            onClick = {
+                                tagTrack = selectedTrack
+                                expandedItemId = null
+                            },
+                        )
+                    }
+                } else null,
+                navigationExtra = if (navOptions.isNotEmpty()) {
+                    { navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) } }
+                } else null,
+            ) { action ->
                 expandedItemId = null
                 when (action) {
                     is ItemAction.Play,
@@ -323,18 +374,6 @@ private fun <T> PlayableItemWithMenu(
                     ItemAction.Customize -> showCustomizeDialog = true
                 }
             }
-            if (item is Track) {
-                DropdownMenuItem(
-                    text = { Text("태그 편집") },
-                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                    enabled = canEditTags,
-                    onClick = {
-                        tagTrack = item
-                        expandedItemId = null
-                    },
-                )
-            }
-            navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) }
         }
 
         tagTrack?.let { MobileTagSheet(it, onDismiss = { tagTrack = null }) }

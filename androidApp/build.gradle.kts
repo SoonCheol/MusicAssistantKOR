@@ -15,7 +15,7 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = providers.gradleProperty("korBuildNumber").orNull?.toIntOrNull() ?: 18
-        versionName = "0.17.0"
+        versionName = "0.17.1"
     }
     packaging {
         resources {

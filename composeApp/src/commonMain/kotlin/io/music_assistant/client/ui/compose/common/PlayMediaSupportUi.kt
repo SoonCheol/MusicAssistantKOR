@@ -18,6 +18,14 @@ val LocalPlayMediaSupport = compositionLocalOf { PlayMediaSupport.NONE }
 /** Exposes [MainDataSource.playMediaSupport] via [LocalPlayMediaSupport]. Provide near the app root. */
 @Composable
 fun ProvidePlayMediaSupport(content: @Composable () -> Unit) {
-    val support by koinInject<MainDataSource>().playMediaSupport.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalPlayMediaSupport provides support, content)
+    val source = koinInject<MainDataSource>()
+    val support by source.playMediaSupport.collectAsStateWithLifecycle()
+    val similarTracks by source.similarTracksSupported.collectAsStateWithLifecycle()
+    CompositionLocalProvider(
+        LocalPlayMediaSupport provides support,
+        LocalSimilarTracksSupported provides similarTracks,
+        content = content,
+    )
 }
+
+val LocalSimilarTracksSupported = compositionLocalOf { false }

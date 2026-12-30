@@ -3,9 +3,10 @@ package io.music_assistant.client.ui.compose.common.items
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import io.music_assistant.client.ui.compose.common.LocalSimilarTracksSupported
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -455,6 +456,7 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
     var showRemoveConfirmation by remember { mutableStateOf(false) }
     var showRemovePlaylistConfirmation by remember { mutableStateOf(false) }
 
+    val similarSupported = LocalSimilarTracksSupported.current
     val actions = resolveLongClickActions(
         item = item,
         clickContext = clickContext,
@@ -466,7 +468,7 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
         progressSupported = progressActions != null && item is Audiobook,
         playMediaSupport = clickActionConfig.playMediaSupport,
         customizationAllowed = false,
-    )
+    ).filter { similarSupported || it != ItemAction.StartEndlessMix }
 
     // Built outside the DropdownMenu so the multi-artist chooser dialog survives its dismissal.
     val navOptions = navigateToItem
@@ -492,31 +494,57 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
             val folder = item as? RecommendationFolder
             val hasRecursivePlay = folder != null && recursivePlay in actions
             val playFolderOnly = LocalPlayFolderOnly.current
-            if (hasRecursivePlay && folder != null && playFolderOnly != null &&
-                !(folder.path ?: folder.uri).isNullOrBlank()
-            ) {
-                val label = stringResource(Res.string.kor_play_folder_only)
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
-                    onClick = {
-                        expandedItemId = null
-                        playFolderOnly(folder)
-                    },
-                )
-            }
-            if (hasRecursivePlay) {
-                val label = stringResource(Res.string.kor_play_folder_recursive)
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
-                    onClick = {
-                        expandedItemId = null
-                        recursivePlay.toPlayMode()?.let { onPlayOption(item, it) }
-                    },
-                )
-            }
-            ItemActionMenuItems(clickContext, if (hasRecursivePlay) actions.filterNot { it == recursivePlay } else actions) { action ->
+            val favorites = LocalFolderFavoriteActions.current
+            GroupedItemActionMenuItems(
+                clickContext = clickContext,
+                actions = if (hasRecursivePlay) actions.filterNot { it == recursivePlay } else actions,
+                playbackExtra = if (hasRecursivePlay && folder != null) {
+                    {
+                        if (playFolderOnly != null && !(folder.path ?: folder.uri).isNullOrBlank()) {
+                            val label = stringResource(Res.string.kor_play_folder_only)
+                            DropdownMenuItem(
+                                modifier = Modifier.height(44.dp),
+                                text = { Text(label) },
+                                leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
+                                onClick = {
+                                    expandedItemId = null
+                                    playFolderOnly(folder)
+                                },
+                            )
+                        }
+                        val label = stringResource(Res.string.kor_play_folder_recursive)
+                        DropdownMenuItem(
+                            modifier = Modifier.height(44.dp),
+                            text = { Text(label) },
+                            leadingIcon = { Icon(recursivePlay.icon(clickContext), contentDescription = label) },
+                            onClick = {
+                                expandedItemId = null
+                                recursivePlay.toPlayMode()?.let { onPlayOption(item, it) }
+                            },
+                        )
+                    }
+                } else null,
+                managementExtra = if (folder != null && favorites != null && favorites.canFavorite(folder)) {
+                    {
+                        val saved = favorites.isFavorite(folder)
+                        val label = stringResource(if (saved) Res.string.action_unfavorite else Res.string.action_favorite)
+                        DropdownMenuItem(
+                            modifier = Modifier.height(44.dp),
+                            text = { Text(label) },
+                            leadingIcon = {
+                                Icon(if (saved) TablerIcons.HeartBroken else TablerIcons.Heart, contentDescription = label)
+                            },
+                            onClick = {
+                                expandedItemId = null
+                                favorites.toggle(folder)
+                            },
+                        )
+                    }
+                } else null,
+                navigationExtra = if (navOptions.isNotEmpty()) {
+                    { navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) } }
+                } else null,
+            ) { action ->
                 expandedItemId = null
                 when (action) {
                     is ItemAction.Play,
@@ -536,23 +564,6 @@ private fun <T : AppMediaItem> BrowsableItemWithMenu(
                     else -> Unit
                 }
             }
-            val favorites = LocalFolderFavoriteActions.current
-            if (folder != null && favorites != null && favorites.canFavorite(folder)) {
-                if (actions.isNotEmpty()) HorizontalDivider()
-                val saved = favorites.isFavorite(folder)
-                val label = stringResource(if (saved) Res.string.action_unfavorite else Res.string.action_favorite)
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    leadingIcon = {
-                        Icon(if (saved) TablerIcons.HeartBroken else TablerIcons.Heart, contentDescription = label)
-                    },
-                    onClick = {
-                        expandedItemId = null
-                        favorites.toggle(folder)
-                    },
-                )
-            }
-            navOptions.forEach { it.MenuItem(onClose = { expandedItemId = null }) }
         }
 
         if (showPlaylistDialog && playlistActions != null) {

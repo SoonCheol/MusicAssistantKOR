@@ -31,6 +31,7 @@ import io.music_assistant.client.ui.compose.common.items.FolderTitleWithMenu
 import io.music_assistant.client.ui.compose.common.items.FolderFavoriteActions
 import io.music_assistant.client.ui.compose.common.items.LocalFolderFavoriteActions
 import io.music_assistant.client.ui.compose.common.items.LocalPlayFolderOnly
+import io.music_assistant.client.ui.compose.common.items.LocalPlayFolderFromTrack
 import io.music_assistant.client.ui.compose.common.items.ProvideClickActions
 import io.music_assistant.client.ui.compose.common.rememberToastState
 import io.music_assistant.client.ui.compose.common.viewmodel.ActionsViewModel
@@ -99,6 +100,7 @@ fun BrowseScreen(
     CompositionLocalProvider(
         LocalFolderFavoriteActions provides favoriteActions,
         LocalPlayFolderOnly provides browseViewModel::playFolderOnly,
+        LocalPlayFolderFromTrack provides (if (browseViewModel.isFavorites) null else browseViewModel::playFolderFromTrack),
     ) {
         TopBarLayout(
             topBar = {

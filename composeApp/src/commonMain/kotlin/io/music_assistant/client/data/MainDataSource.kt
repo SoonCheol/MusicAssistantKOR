@@ -233,6 +233,11 @@ class MainDataSource(
             refreshItemAccess(scopes, (session as? HasConnectionData)?.serverInfo?.schemaVersion)
         }.stateIn(this, SharingStarted.Eagerly, RefreshItemAccess.NONE)
 
+    /** A live music source must advertise similar-track support before offering endless mix. */
+    val similarTracksSupported: StateFlow<Boolean> = providerRepository.providers
+        .map { state -> state.dataOrNull.orEmpty().any { it.available && "similar_tracks" in it.supportedFeatures } }
+        .stateIn(this, SharingStarted.Eagerly, false)
+
     /** Whether the server keeps a dislike ([supportsDislike]). False while no session is up. */
     val dislikeSupported: StateFlow<Boolean> =
         apiClient.sessionState

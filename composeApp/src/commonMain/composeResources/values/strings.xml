@@ -598,4 +598,11 @@
   <string name="kor_folder_no_tracks">No playable tracks in this folder</string>
   <string name="kor_play_folder_recursive">Play including subfolders</string>
   <string name="kor_favorite_folders">Favorite folders</string>
+  <string name="kor_menu_playback">Playback</string>
+  <string name="kor_menu_queue">Play queue</string>
+  <string name="kor_menu_management">Music management</string>
+  <string name="kor_menu_navigation">Navigation</string>
+  <string name="kor_play_this_track">Play this track</string>
+  <string name="kor_play_folder_from_track">Play folder from this track</string>
+  <string name="kor_tag_edit">Edit tags</string>
 </resources>

@@ -1,6 +1,7 @@
 package io.music_assistant.client.data.play
 
 import io.music_assistant.client.data.model.client.QueueOption
+import io.music_assistant.client.data.model.client.items.Track
 
 /** One `player_queues/play_media` request. All fields together are its identity. */
 data class PlayRequest(
@@ -14,4 +15,7 @@ data class PlayRequest(
     val shuffle: Boolean = false,
     /** `start_from_beginning`: the server ignores the saved resume position of a podcast episode. */
     val startFromBeginning: Boolean = false,
+    /** Explicit folder tracks: load without playing, then start at this track's queue item. */
+    val folderStart: Track? = null,
+    val disableAutoplay: Boolean = false,
 )

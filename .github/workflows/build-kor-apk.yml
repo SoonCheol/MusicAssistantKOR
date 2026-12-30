@@ -31,7 +31,7 @@ jobs:
       RELEASE_STORE_PASSWORD: ${{ secrets.MAK_KEYSTORE_PASSWORD }}
       RELEASE_KEY_ALIAS: ${{ secrets.MAK_KEY_ALIAS }}
       RELEASE_KEY_PASSWORD: ${{ secrets.MAK_KEY_PASSWORD }}
-      VERSION_NAME: '0.17.0'
+      VERSION_NAME: '0.17.1'
     steps:
       - name: Check out KOR branch
         uses: actions/checkout@v4

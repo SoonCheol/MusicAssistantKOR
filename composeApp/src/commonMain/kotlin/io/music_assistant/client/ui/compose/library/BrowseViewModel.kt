@@ -152,6 +152,25 @@ class BrowseViewModel(
         }
     }
 
+    // The loaded browse level already has the exact on-screen order, with no pagination.
+    fun playFolderFromTrack(selected: Track) {
+        if (isFavorites) return
+        val player = mainDataSource.selectedPlayer ?: return
+        val media = state.value.dataOrNull.orEmpty().filterIsInstance<Track>()
+            .filter { it.isPlayable }
+            .mapNotNull { it.mediaUri?.takeIf(String::isNotBlank) }
+        val uri = selected.mediaUri ?: return
+        if (uri !in media) return
+        folderOnlyPlayJob?.cancel()
+        playDispatcher.play(PlayRequest(
+            queueOrPlayerId = player.queueOrPlayerId,
+            media = media,
+            option = QueueOption.REPLACE,
+            folderStart = selected,
+            disableAutoplay = player.queueInfo?.autoPlayEnabled == true,
+        ))
+    }
+
     // Mirrors ItemListViewModel.onPlayClick — play a browsed item on the selected player.
     fun onPlayClick(item: AppMediaItem, mode: PlayMode) {
         folderOnlyPlayJob?.cancel()

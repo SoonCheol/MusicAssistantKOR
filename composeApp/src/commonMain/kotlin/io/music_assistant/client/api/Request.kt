@@ -293,11 +293,18 @@ data class Request @OptIn(ExperimentalUuidApi::class) constructor(
 
         fun clear(
             queueId: String,
+            skipStop: Boolean = false,
         ) = Request(
             command = APICommands.PLAYER_QUEUES_CLEAR,
             args = buildJsonObject {
                 put("queue_id", JsonPrimitive(queueId))
+                if (skipStop) put("skip_stop", JsonPrimitive(true))
             },
+        )
+
+        fun stop(queueId: String) = Request(
+            command = "player_queues/stop",
+            args = buildJsonObject { put("queue_id", JsonPrimitive(queueId)) },
         )
 
         fun playIndex(
